@@ -1,0 +1,5 @@
+{
+  "name": "log-first-memory",
+  "owner": { "name": "Leandro Sartini" },
+  "plugins": [{ "name": "log-first-memory", "source": "./" }]
+}

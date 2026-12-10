@@ -1,0 +1,6 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/recall\" hook session-start", "timeout": 20 }] }],
+    "SessionEnd":   [{ "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/recall\" hook session-end", "timeout": 30 }] }]
+  }
+}

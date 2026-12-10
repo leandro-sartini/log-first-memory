@@ -1,10 +1,11 @@
 """Command line entry point: argparse wiring only."""
 import argparse
+import json
 import os
 import sqlite3
 import sys
 
-from . import cache, db, dream, dreamwrite, paths, query, rules, search, stats
+from . import cache, db, doctor, dream, dreamwrite, hooks, paths, query, rules, search, stats
 from .ingest import claude_code
 
 NOT_INITIALISED = "log-first-memory is not initialised. Run: recall init"
@@ -169,6 +170,39 @@ def _cmd_stats(args) -> str:
         conn.close()
 
 
+def _add_hook(sub):
+    sub.add_argument("event", choices=["session-start", "session-end"])
+
+
+def _cmd_hook(args) -> None:
+    """Never fails and never prints anything but the hook's intended text."""
+    try:
+        payload = json.loads(sys.stdin.read())
+        if not isinstance(payload, dict):
+            return
+        if args.event == "session-start":
+            text = hooks.session_start(payload)
+            if text:
+                sys.stdout.write(text + "\n")
+        else:
+            hooks.session_end(payload)
+    except Exception:
+        return
+
+
+def _exit_with(code: int) -> None:
+    if code:
+        raise SystemExit(code)
+
+
+def _cmd_init(args) -> None:
+    _exit_with(doctor.init())
+
+
+def _cmd_doctor(args) -> None:
+    _exit_with(doctor.report())
+
+
 # name -> (help, argument setup or None, handler). Later tasks add rows here.
 COMMANDS = {
     "describe": ("show tables, counts and the pointer format", None, _cmd_describe),
@@ -181,6 +215,9 @@ COMMANDS = {
     "dream": ("run the background dreamer", _add_dream, _cmd_dream),
     "stats": ("weekly figures showing whether the system is improving", _add_stats,
               _cmd_stats),
+    "hook": ("Claude Code hook entry point (reads JSON on stdin)", _add_hook, _cmd_hook),
+    "init": ("create the database and ingest existing transcripts", None, _cmd_init),
+    "doctor": ("check the installation", None, _cmd_doctor),
     "ingest": ("ingest transcripts into the log", _add_ingest, _cmd_ingest),
 }
 
@@ -209,5 +246,6 @@ def main(argv: list[str] | None = None) -> int:
     except (LookupError, ValueError, OSError) as e:
         print(str(e).replace("\n", " "), file=sys.stderr)
         return 2
-    print(out)
+    if out is not None:
+        print(out)
     return 0

@@ -5,7 +5,7 @@ import os
 import shutil
 from pathlib import Path
 
-from .. import config, paths
+from .. import config, db, paths
 
 CONVERSATION = ("user", "assistant", "system")
 SKIPPED = ("api-request", "file-history-snapshot", "mode")
@@ -153,11 +153,25 @@ def ingest_file(conn, path: Path) -> int:
     return _ingest(conn, Path(path), config.load())[0]
 
 
-def ingest_all(conn, root: Path | None = None) -> dict:
+def _unchanged(conn, path: Path) -> bool:
+    row = conn.execute("SELECT mtime FROM ingest_state WHERE source_path=?",
+                       (str(path),)).fetchone()
+    try:
+        return row is not None and row[0] == os.stat(path).st_mtime
+    except OSError:
+        return True
+
+
+def ingest_all(conn, root: Path | None = None, progress=None,
+               only_changed: bool = False) -> dict:
+    """Ingest every transcript under root. progress(files) is called every 50 files;
+    only_changed skips files whose mtime matches the last ingest."""
     cfg = config.load()
     root = Path(root) if root else paths.transcripts_root()
     files = events = unclassified = 0
     for path in sorted(root.glob("*/*.jsonl")):
+        if only_changed and _unchanged(conn, path):
+            continue
         try:
             n, u = _ingest(conn, path, cfg)
         except OSError:  # vanished or unreadable: skip it, keep going
@@ -167,4 +181,9 @@ def ingest_all(conn, root: Path | None = None) -> dict:
         files += 1
         events += n
         unclassified += u
+        if progress and files % 50 == 0:
+            progress(files)
+    if unclassified:
+        db.set_meta(conn, "unclassified_seen",
+                    str(int(db.get_meta(conn, "unclassified_seen", "0")) + unclassified))
     return {"files": files, "events": events, "unclassified": unclassified}
