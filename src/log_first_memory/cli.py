@@ -4,7 +4,7 @@ import os
 import sqlite3
 import sys
 
-from . import cache, db, dream, dreamwrite, paths, query, rules, search
+from . import cache, db, dream, dreamwrite, paths, query, rules, search, stats
 from .ingest import claude_code
 
 NOT_INITIALISED = "log-first-memory is not initialised. Run: recall init"
@@ -157,6 +157,18 @@ def _cmd_dream(args) -> str:
     return {0: "dream complete", 1: "dream skipped", 2: "dream failed"}[code]
 
 
+def _add_stats(sub):
+    sub.add_argument("--weeks", type=int, default=8)
+
+
+def _cmd_stats(args) -> str:
+    conn = db.connect(readonly=True)
+    try:
+        return stats.format_table(stats.weekly(conn, args.weeks))
+    finally:
+        conn.close()
+
+
 # name -> (help, argument setup or None, handler). Later tasks add rows here.
 COMMANDS = {
     "describe": ("show tables, counts and the pointer format", None, _cmd_describe),
@@ -167,6 +179,8 @@ COMMANDS = {
     "rules": ("review behaviour-rule proposals", _add_rules, _cmd_rules),
     "dream-write": ("validated writes for the dreamer", _add_dream_write, _cmd_dream_write),
     "dream": ("run the background dreamer", _add_dream, _cmd_dream),
+    "stats": ("weekly figures showing whether the system is improving", _add_stats,
+              _cmd_stats),
     "ingest": ("ingest transcripts into the log", _add_ingest, _cmd_ingest),
 }
 

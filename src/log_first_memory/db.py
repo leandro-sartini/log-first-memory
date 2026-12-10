@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS cache(
     hits INTEGER DEFAULT 0, last_hit_at TEXT, status TEXT, created_at TEXT, approved_at TEXT);
 CREATE TABLE IF NOT EXISTS cache_touch(
     cache_id INTEGER, session_id TEXT, ts TEXT, UNIQUE(cache_id, session_id));
+CREATE TABLE IF NOT EXISTS cache_events(
+    cache_id INTEGER, ts TEXT, event TEXT);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, seq);
 CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project);

@@ -29,6 +29,12 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime(_TS_FORMAT)
 
 
+def _record(conn, cache_id: int, event: str, now_s: str) -> None:
+    """Log one status change; call inside the transaction that makes it."""
+    conn.execute("INSERT INTO cache_events(cache_id, ts, event) VALUES(?,?,?)",
+                 (cache_id, now_s, event))
+
+
 def _source_refs(raw: str) -> list[str]:
     try:
         value = json.loads(raw or "[]")
@@ -110,6 +116,7 @@ def _evict_for_budget(conn, room_for: int, now_s: str) -> None:
         if oldest is None:
             return
         conn.execute("UPDATE cache SET status='evicted' WHERE id=?", (oldest[0],))
+        _record(conn, oldest[0], "evicted", now_s)
 
 
 def add_fact(conn, text: str, refs_: list[str], scope: str,
@@ -124,6 +131,7 @@ def add_fact(conn, text: str, refs_: list[str], scope: str,
             "INSERT INTO cache(kind, scope, text, source_refs, hits, last_hit_at, status, "
             "created_at) VALUES('fact', ?, ?, ?, 0, ?, 'active', ?)",
             (scope, line, json.dumps(refs_), now_s, now_s))
+        _record(conn, cur.lastrowid, "promoted", now_s)
     write_hot(conn)
     return cur.lastrowid
 
@@ -169,6 +177,8 @@ def evict_stale(conn, now: datetime) -> list[int]:
         with conn:
             conn.executemany("UPDATE cache SET status='evicted' WHERE id=?",
                              [(i,) for i in stale])
+            for i in stale:
+                _record(conn, i, "evicted", _iso(now))
     return stale
 
 
@@ -192,6 +202,8 @@ def supersede(conn, old_ref: str, new_ref: str, note: str,
                 replaced.append(r["id"])
         conn.executemany("UPDATE cache SET status='replaced' WHERE id=?",
                          [(i,) for i in replaced])
+        for i in replaced:
+            _record(conn, i, "replaced", _iso(_now(now)))
     return replaced
 
 

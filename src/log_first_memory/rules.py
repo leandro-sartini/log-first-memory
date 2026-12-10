@@ -27,11 +27,12 @@ def _refuse_dreamer() -> None:
         raise RuleError("the dreamer cannot change rules")
 
 
-def _set_status(conn, rule_id: int, status: str, **extra) -> None:
+def _set_status(conn, rule_id: int, status: str, event: str, now_s: str, **extra) -> None:
     cols = "".join(f", {k}=?" for k in extra)
     with conn:
         conn.execute(f"UPDATE cache SET status=?{cols} WHERE id=?",
                      (status, *extra.values(), rule_id))
+        cache._record(conn, rule_id, event, now_s)
     cache.write_hot(conn)
 
 
@@ -62,6 +63,8 @@ def propose(conn, ref: str, text: str | None = None, matches: int | None = None,
                 "INSERT INTO cache(kind, scope, text, source_refs, hits, last_hit_at, status, "
                 "created_at) VALUES('rule', ?, ?, ?, 0, ?, ?, ?)",
                 (scope, line, json.dumps([canonical]), now_s, status, now_s))
+            if status == "proposed":
+                cache._record(conn, cur.lastrowid, "rule_proposed", now_s)
         return cur.lastrowid, status
     row = _rule(conn, matches)
     evidence = cache._source_refs(row["source_refs"])
@@ -77,6 +80,9 @@ def propose(conn, ref: str, text: str | None = None, matches: int | None = None,
     with conn:
         conn.execute("UPDATE cache SET source_refs=?, status=? WHERE id=?",
                      (json.dumps(evidence), status, matches))
+        if status != row["status"]:
+            cache._record(conn, matches, "rule_proposed" if status == "proposed"
+                          else "rule_flagged", now_s)
     if status != row["status"]:
         cache.write_hot(conn)
     return matches, status
@@ -95,13 +101,14 @@ def approve(conn, rule_id: int, now: datetime | None = None) -> None:
         raise RuleError(f"rule budget of {budget} is full; retire one first "
                         f"(least recently used: {oldest})")
     now_s = cache._iso(cache._now(now))
-    _set_status(conn, rule_id, "active", approved_at=now_s, last_hit_at=now_s)
+    _set_status(conn, rule_id, "active", "rule_approved", now_s,
+                approved_at=now_s, last_hit_at=now_s)
 
 
 def reject(conn, rule_id: int) -> None:
     _refuse_dreamer()
     _require(_rule(conn, rule_id), ("candidate", "proposed"), "reject")
-    _set_status(conn, rule_id, "rejected")
+    _set_status(conn, rule_id, "rejected", "rule_rejected", cache._iso(cache._now(None)))
 
 
 def retire(conn, rule_id: int) -> None:
@@ -109,7 +116,7 @@ def retire(conn, rule_id: int) -> None:
     _require(_rule(conn, rule_id), _COUNTED, "retire")
     with conn:
         conn.execute("DELETE FROM meta WHERE key=?", (f"retire_suggest:{rule_id}",))
-    _set_status(conn, rule_id, "retired")
+    _set_status(conn, rule_id, "retired", "rule_retired", cache._iso(cache._now(None)))
 
 
 def edit(conn, rule_id: int, text: str) -> None:
