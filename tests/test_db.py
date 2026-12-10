@@ -4,8 +4,12 @@ import sqlite3
 import threading
 import unittest
 
+from pathlib import Path
+
 from tests.helpers import TempHome
+from fixtures import generate
 from log_first_memory import config, db, paths
+from log_first_memory.ingest import claude_code
 
 TABLES = ["sessions", "events", "ingest_state", "events_fts", "events_fts_all",
           "summaries", "access_log", "supersessions", "cache", "cache_touch", "meta"]
@@ -104,6 +108,29 @@ class PathsTest(TempHome):
         self.assertEqual(str(paths.transcripts_root()), os.path.join(self.claude_dir, "projects"))
         del os.environ["CLAUDE_CONFIG_DIR"]
         self.assertEqual(paths.transcripts_root(), paths.Path.home() / ".claude" / "projects")
+
+    def test_transcripts_env_override_wins(self):
+        override = os.path.join(self._tmp, "elsewhere")
+        os.environ["LOG_FIRST_MEMORY_TRANSCRIPTS"] = override
+        self.assertEqual(paths.transcripts_root(), Path(override))
+
+    def test_transcripts_env_empty_is_ignored(self):
+        os.environ["LOG_FIRST_MEMORY_TRANSCRIPTS"] = ""
+        self.assertEqual(str(paths.transcripts_root()), os.path.join(self.claude_dir, "projects"))
+
+    def test_transcripts_env_expands_tilde(self):
+        os.environ["LOG_FIRST_MEMORY_TRANSCRIPTS"] = "~/some-projects"
+        self.assertEqual(paths.transcripts_root(), Path.home() / "some-projects")
+
+    def test_ingest_all_reads_the_override(self):
+        generate.write_corpus(Path(self._tmp) / "other")
+        os.environ["LOG_FIRST_MEMORY_TRANSCRIPTS"] = os.path.join(self._tmp, "other", "projects")
+        conn = db.connect()
+        try:
+            stats = claude_code.ingest_all(conn)
+        finally:
+            conn.close()
+        self.assertGreater(stats["files"], 0)
 
 
 if __name__ == "__main__":

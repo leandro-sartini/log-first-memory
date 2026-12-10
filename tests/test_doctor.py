@@ -79,6 +79,15 @@ class DoctorTest(TempHome):
         self.assertTrue(results["retention"][0])
         self.assertTrue(results["claude"][0])  # a warning, never a failure
 
+    def test_doctor_reports_overridden_transcripts_dir(self):
+        other = Path(self._tmp) / "other"
+        generate.write_corpus(other)
+        os.environ["LOG_FIRST_MEMORY_TRANSCRIPTS"] = str(other / "projects")
+        init_quietly()
+        ok, msg = self.results()["transcripts"]
+        self.assertTrue(ok, msg)
+        self.assertIn(str(other / "projects"), msg)
+
     def test_doctor_modifies_nothing(self):
         init_quietly()
         os.chmod(paths.db_path(), 0o644)

@@ -82,6 +82,13 @@ Approval is required because the log is not trustworthy as a source of instructi
 
 ## Configuration
 
+Two environment variables change where things live:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `LOG_FIRST_MEMORY_HOME` | The data directory. | `~/.log-first-memory` |
+| `LOG_FIRST_MEMORY_TRANSCRIPTS` | Where transcripts are read from. It is the directory that holds the per-project folders, and it takes precedence over `CLAUDE_CONFIG_DIR`. | `~/.claude/projects` |
+
 Settings go in `config.json` in the data directory. Any key you leave out keeps its default.
 
 | Key | Default | Meaning |

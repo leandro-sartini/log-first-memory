@@ -15,12 +15,14 @@ class TempHome(unittest.TestCase):
         os.makedirs(self.claude_dir)
         saved = {k: os.environ.get(k) for k in (
             "LOG_FIRST_MEMORY_HOME", "CLAUDE_CONFIG_DIR",
-            "CLAUDE_CODE_SESSION_ID", "LOG_FIRST_MEMORY_DREAMER")}
+            "CLAUDE_CODE_SESSION_ID", "LOG_FIRST_MEMORY_DREAMER",
+            "LOG_FIRST_MEMORY_TRANSCRIPTS")}
         self.addCleanup(self._restore, saved)
         os.environ["LOG_FIRST_MEMORY_HOME"] = self.home
         os.environ["CLAUDE_CONFIG_DIR"] = self.claude_dir
         os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
         os.environ.pop("LOG_FIRST_MEMORY_DREAMER", None)
+        os.environ.pop("LOG_FIRST_MEMORY_TRANSCRIPTS", None)
 
     @staticmethod
     def _restore(saved):

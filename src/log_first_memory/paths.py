@@ -32,6 +32,9 @@ def dreamer_cwd() -> Path:
 
 
 def transcripts_root() -> Path:
+    override = os.environ.get("LOG_FIRST_MEMORY_TRANSCRIPTS")
+    if override:
+        return Path(override).expanduser()
     base = os.environ.get("CLAUDE_CONFIG_DIR")
     return (Path(base) if base else Path.home() / ".claude") / "projects"
 
