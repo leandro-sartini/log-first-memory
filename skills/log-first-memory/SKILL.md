@@ -44,7 +44,8 @@ recall sql "SELECT count(*) FROM sessions WHERE project LIKE '%shop%'"
 
 ## Rules and the data directory
 
-- `recall rules` lists proposed behaviour rules. Show them to the user; do not decide.
-- Never run `recall rules approve` or `recall rules reject` unless the user has just
-  said to, in their own words.
+- Never approve, reject, edit or retire a rule. Those commands are blocked for you, and only
+  the user can run them. When proposals are waiting, tell the user to type
+  `/log-first-memory:rules` to see them, or `/log-first-memory:rules approve <id>` to
+  accept one.
 - Never write to the data directory by hand. Only the `recall` commands change it.

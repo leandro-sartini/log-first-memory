@@ -12,7 +12,7 @@ from log_first_memory import cache, cli, db, doctor, dream, hooks, paths, rules
 
 REPO = Path(__file__).resolve().parent.parent
 PROPOSAL = ("1 rule proposal(s) are waiting for the user's decision. "
-            "Tell the user, and show them with: recall rules")
+            "Tell the user to type /log-first-memory:rules to see them")
 
 
 def run_hook(name, stdin):

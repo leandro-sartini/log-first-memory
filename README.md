@@ -155,7 +155,7 @@ Pointers look like `s:1a2b3c4d#17`: the first 8 characters of a session id, then
 | `recall read <session> <from>-<to>` | Print a window of events verbatim, for example `recall read 1a2b3c4d 12-24`. At most 60 events per call. |
 | `recall sql "<SELECT ...>"` | Run one read-only statement. Capped at 200 rows, 20,000 characters and 5 seconds. |
 | `recall describe` | Show the tables, row counts and the pointer format. |
-| `recall rules` | List rule proposals. Subcommands: `list [--all]`, `approve ID`, `reject ID`, `retire ID`, `edit ID "<text>"`. |
+| `recall rules` | List rule proposals (inside Claude Code, you decide them with `/log-first-memory:rules`). Subcommands: `list [--all]`, `approve ID`, `reject ID`, `retire ID`, `edit ID "<text>"`. |
 | `recall stats [--weeks N]` | Weekly figures (default 8 weeks). See [docs/how-it-works.md](docs/how-it-works.md). |
 | `recall render` | Rewrite `hot.md` and print the pinned block. |
 | `recall ingest [--path FILE]` | Ingest all transcripts, or one file. |
@@ -186,21 +186,23 @@ WHERE tool = 'search' GROUP BY query ORDER BY n DESC LIMIT 10;
 When you correct Claude in the same way in at least two different sessions, or say once that something holds for all future work, the dreamer proposes a rule: one imperative sentence with pointers to your messages. At the start of your next session, Claude tells you how many proposals are waiting.
 
 ```
-$ recall rules
+> /log-first-memory:rules
 Waiting for your decision:
   #2 [proposed] Indent code with spaces, never tabs.  evidence: s:eeee0005#3 s:ffff0006#3
 
-$ recall rules approve 2
+> /log-first-memory:rules approve 2
 ```
+
+`/log-first-memory:rules` is a command only you can run; Claude cannot invoke it. From your own terminal, `recall rules` and `recall rules approve 2` do the same.
 
 Approved rules appear in the pinned block. They are checked afterwards: if the same correction happens again, the rule is flagged for rewording, and a rule that has not been relevant for 90 active days is suggested for retirement.
 
 Approval is required because a log is not a trustworthy source of instructions. It contains tool output and web pages, and either can contain text written to steer an agent. So:
 
-- Only your own messages count as evidence for a rule. Tool output and Claude's own statements are refused.
+- Only messages you typed count as evidence for a rule. Tool output, Claude's own statements, compaction summaries, subagent messages and system reminders are refused.
 - Rules need your approval. Facts are pinned without approval, are labelled as notes in the pinned block, and are written by a small model from passages that were read repeatedly, so treat them as hints and check the pointer.
 - The dreamer is refused on every command that changes a rule. It can only propose.
-- The skill tells Claude not to approve or reject on its own. That part is an instruction to the model, not a technical block, so read proposals before approving them.
+- A hook blocks Claude's shell tool from running `recall rules approve`, `edit`, `reject` and `retire`, or from editing the database by hand, and the command that approves is one only you can run. This is a guard against an agent being talked into approving a rule, not a sandbox: the agent runs as the same operating system user as you, so a determined workaround is possible. Read proposals before approving them.
 - A rejected proposal is kept, so it is not proposed again.
 
 ## Privacy

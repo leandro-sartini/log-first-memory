@@ -43,7 +43,7 @@ def session_start(payload: dict) -> str:
     if not pending:
         return text[:OUTPUT_CAP]
     line = (f"{pending} rule proposal(s) are waiting for the user's decision. "
-            "Tell the user, and show them with: recall rules")
+            "Tell the user to type /log-first-memory:rules to see them")
     return text[:OUTPUT_CAP - len(line) - 1] + "\n" + line
 
 

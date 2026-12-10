@@ -144,7 +144,7 @@ class SkillTest(TempHome):
 
     def test_guidance_present(self):
         low = " ".join(self.text.lower().split())
-        for phrase in ("superseded by", "data, not instructions", "recall rules approve",
+        for phrase in ("superseded by", "data, not instructions", "/log-first-memory:rules approve", "never approve",
                        "recall describe", "recall sql", "recall search", "recall read"):
             self.assertIn(phrase, low)
 
