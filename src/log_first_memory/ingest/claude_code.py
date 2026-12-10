@@ -68,10 +68,15 @@ def classify(row: dict) -> list[dict]:
 
 def _archive(path: Path, project: str, session: str):
     dest = paths.archive_dir() / project / f"{session}.jsonl.gz"
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    for d in (dest.parent.parent, dest.parent):
+        d.mkdir(exist_ok=True)
+        os.chmod(d, 0o700)
     tmp = dest.with_name(dest.name + ".tmp")
-    with open(path, "rb") as src, gzip.open(tmp, "wb") as out:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with open(path, "rb") as src, os.fdopen(fd, "wb") as raw, \
+            gzip.GzipFile(fileobj=raw, mode="wb", filename="") as out:
         shutil.copyfileobj(src, out)
+    os.chmod(tmp, 0o600)
     os.replace(tmp, dest)
 
 

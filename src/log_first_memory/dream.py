@@ -121,7 +121,10 @@ def run(force: bool = False, backfill: int = 0, now: datetime | None = None) -> 
     try:
         if not force and not backfill and not is_due(conn, now):
             return SKIPPED
-        with open(paths.home() / "dream.lock", "a") as lock:
+        lock_path = paths.home() / "dream.lock"
+        os.close(os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600))
+        os.chmod(lock_path, 0o600)
+        with open(lock_path, "a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:

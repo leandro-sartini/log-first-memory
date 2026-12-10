@@ -144,6 +144,14 @@ class IngestTest(TempHome):
         with gzip.open(gz, "rb") as f:
             self.assertEqual(f.read(), Path(c["path"]).read_bytes())
 
+    def test_archive_modes_are_owner_only(self):
+        self.ingest_all()
+        c = self.corpus["basic"]
+        gz = paths.archive_dir() / c["project"] / f"{c['session_id']}.jsonl.gz"
+        self.assertEqual(os.stat(gz).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(gz.parent).st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(paths.archive_dir()).st_mode & 0o777, 0o700)
+
 
 if __name__ == "__main__":
     unittest.main()

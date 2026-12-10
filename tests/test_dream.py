@@ -147,6 +147,13 @@ class DreamTest(TempHome):
         self.assertEqual(self.meta("last_dream_status"), "ok")
         self.assertEqual(self.meta("last_dream_at"), iso(NOW))
 
+    def test_lock_file_is_owner_only(self):
+        self.add_sessions(3)
+        self.configure()
+        self.script([])
+        dream.run(now=NOW)
+        self.assertEqual(os.stat(paths.home() / "dream.lock").st_mode & 0o777, 0o600)
+
     def test_not_due_exits_1(self):
         self.add_sessions(1)
         self.configure()

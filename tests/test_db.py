@@ -30,6 +30,16 @@ class DbTest(TempHome):
         self.assertEqual(os.stat(paths.home()).st_mode & 0o777, 0o700)
         self.assertEqual(os.stat(paths.db_path()).st_mode & 0o777, 0o600)
 
+    def test_wal_sidecars_not_world_readable(self):
+        conn = db.connect()
+        self.addCleanup(conn.close)
+        db.set_meta(conn, "a", "b")
+        sidecars = [paths.db_path().with_name("memory.db" + s) for s in ("-wal", "-shm")]
+        self.assertTrue(sidecars[0].exists())
+        for f in sidecars:
+            if f.exists():
+                self.assertEqual(os.stat(f).st_mode & 0o077, 0, f.name)
+
     def test_readonly_rejects_write(self):
         db.connect().close()
         conn = db.connect(readonly=True)

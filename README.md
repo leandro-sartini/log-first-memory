@@ -31,13 +31,17 @@ In Claude Code:
 /plugin install log-first-memory@log-first-memory
 ```
 
-Then, in a terminal or from Claude, run:
+Then run this inside Claude Code, either by asking Claude to run `recall init` or by typing `! recall init` at the prompt:
 
 ```
 recall init
 ```
 
 `recall init` creates the database and ingests every transcript already on disk. It uses no model. Requirements: Python 3.10 or newer with SQLite FTS5 (standard builds have it). There are no other dependencies. `recall doctor` checks the setup.
+
+### Using recall from your own terminal
+
+The plugin's `bin/` folder is on the PATH only inside Claude Code's Bash tool. The command lives at `bin/recall` inside the installed plugin folder. For regular terminal use, clone this repository and add its `bin/` directory to your PATH.
 
 ## What happens next
 
@@ -75,9 +79,10 @@ Approval is required because the log is not trustworthy as a source of instructi
 ## Privacy
 
 - The database is a full local copy of your Claude Code transcripts. That includes anything a tool printed, such as file contents, command output and environment variables, which can include secrets. There is no redaction.
-- The data directory (default `~/.log-first-memory/`) is mode 700 and the database and other files in it are mode 600. Set `LOG_FIRST_MEMORY_HOME` to put it elsewhere.
-- Nothing leaves your machine except the dreamer's model calls. The dreamer runs `claude -p` using your own Claude Code login and sends session content to the model. This costs model usage. To turn it off, set `"dreamer_enabled": false` in `config.json` in the data directory. Ingest, search and the existing cache keep working without it, but no new summaries, facts or rule proposals are made.
-- By default a compressed copy of each transcript is kept in the data directory, because Claude Code deletes old transcripts after 30 days. Set `"archive_transcripts": false` to stop that.
+- The data directory (default `~/.log-first-memory/`) is mode 700. The database, its write-ahead-log files, `hot.md`, the lock file and the archive files are mode 600, and the archive folders are mode 700. Set `LOG_FIRST_MEMORY_HOME` to put the directory elsewhere.
+- The data directory holds a compressed copy of each full transcript (the archive), in addition to the database.
+- Nothing leaves your machine except the dreamer's model calls. The dreamer runs `claude -p` using your own Claude Code login and sends session content to the model. This costs model usage. The dreamer runs when at least one session is waiting and either 3 or more are waiting or 24 hours have passed since its last run. It handles up to 20 sessions per run, and after a failed run it waits 24 hours before trying again. To turn it off, set `"dreamer_enabled": false` in `config.json` in the data directory. Ingest, search and the existing cache keep working without it, but no new summaries, facts or rule proposals are made.
+- The archive copy exists because Claude Code deletes old transcripts after 30 days. Set `"archive_transcripts": false` to stop making it.
 - To delete everything, remove the data directory. Uninstall the plugin to remove the hooks.
 
 ## Configuration
@@ -108,7 +113,7 @@ Settings go in `config.json` in the data directory. Any key you leave out keeps 
 | `sql_timeout_seconds` | 5 | Time limit for one `recall sql` statement. |
 | `read_max_events` | 60 | Event cap for one `recall read`. |
 | `dream_min_sessions` | 3 | New sessions that make the dreamer due. |
-| `dream_min_hours` | 24 | Hours since the last run that make it due, and the back-off after a failed run. |
+| `dream_min_hours` | 24 | Hours since the last run after which the dreamer is due (with at least one session waiting), and the back-off after a failed run. |
 | `dream_max_sessions` | 20 | Sessions handled per run. |
 | `dreamer_enabled` | true | Set to false to disable the dreamer. |
 | `archive_transcripts` | true | Keep a compressed copy of each transcript. |
@@ -128,7 +133,7 @@ Added by this project: a cache sized by recorded use, rule proposals with human 
 - Claude Code's transcript format is undocumented and may change. Ingest skips row types it does not recognise, and `recall doctor` reports how many it skipped. A format change could break ingest until it is updated.
 - A `read` is a coarse signal that a result was useful. Someone may open a passage and find it useless, and it still counts. The cache can pin things that were not worth pinning.
 - A small model finds the corrections that lead to rule proposals, so some proposals will be wrong. That is what the approval step is for.
-- The dreamer costs model usage, and the cache and rule-learning behaviour has not been measured against any benchmark.
+- The dreamer costs model usage (see Privacy for when it runs and its caps), and the cache and rule-learning behaviour has not been measured against any benchmark.
 
 ## License
 
