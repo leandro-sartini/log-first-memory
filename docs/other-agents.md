@@ -43,10 +43,10 @@ places, add them to `sources` in `config.json`:
 {"sources": [{"format": "claude-code"}, {"format": "events-jsonl", "path": "/data/exports"}]}
 ```
 
+Or ingest once: `recall ingest --format events-jsonl --path /data/exports`.
+
 The Claude Code SessionEnd hook ingests the Claude Code transcript of the session that
 ended, whatever `sources` says.
-
-Or ingest once: `recall ingest --format events-jsonl --path /data/exports`.
 
 One JSON object per line, UTF-8. A file may hold many sessions.
 
