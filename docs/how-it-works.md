@@ -14,6 +14,10 @@ All numbers below are the defaults from `config.json` and can be changed. See th
 
 L2 is written only by ingest and is never edited or deleted. If L0 and L1 were lost, they could be rebuilt from L2.
 
+Ingest goes through adapters, one per source format, listed in `ingest/__init__.py` and sharing `ingest/common.py` (one write transaction per file, byte-offset resume, sequence numbers, search index rows, archive copy). Two ship today: `claude-code`, which reads Claude Code transcripts, and `events-jsonl`, a small neutral format any agent can write, either as files in the `inbox/` folder or one line at a time with `recall log`. The `sources` setting in `config.json` says what to ingest. Each session records which agent it came from. Claude Code is the only agent with a native adapter and packaged hooks; see [other-agents.md](other-agents.md).
+
+Only text with speaker `user` and kind `user_text` can be rule evidence. A `recall log --role user` event counts as the user's own words, so it is refused inside Claude Code (`CLAUDECODE=1`), where the agent could otherwise fabricate them, and refused for the dreamer.
+
 ## The life of a question
 
 1. A session starts. The SessionStart hook ingests anything missed, then prints the pinned block: rules first, then facts, for all projects plus the current one. The block is capped at 9,000 characters and 200 characters per line.

@@ -1,6 +1,6 @@
 {
   "name": "log-first-memory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Agent memory that keeps every session verbatim in a local SQLite log the agent can search, with a small pinned cache and learned rules derived from it.",
   "author": { "name": "Leandro Sartini" }
 }

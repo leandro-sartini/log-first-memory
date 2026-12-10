@@ -197,7 +197,7 @@ class HooksTest(TempHome):
         plugin = json.loads((REPO / ".claude-plugin" / "plugin.json").read_text("utf-8"))
         market = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text("utf-8"))
         self.assertEqual(plugin["name"], "log-first-memory")
-        self.assertEqual(plugin["version"], "0.1.0")
+        self.assertEqual(plugin["version"], "0.2.0")
         self.assertTrue(plugin["description"])
         self.assertTrue(plugin["author"]["name"])
         self.assertEqual(market["name"], "log-first-memory")
