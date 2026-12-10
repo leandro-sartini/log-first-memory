@@ -7,6 +7,7 @@ import time
 from . import access, cache, config, db, refs
 
 ERROR_PREFIX = "error: "
+READ_EVENT_CHARS = 4000
 _SQL_NOTICE_RESERVE = 80
 _SQL_EXTRA_ROWS = 1000  # rows counted past the cap before giving up
 _PROGRESS_STEPS = 1000
@@ -82,7 +83,12 @@ def read_window(session: str, seq_from: int, seq_to: int) -> str:
     out = []
     for r in rows:
         tool = f" {r['tool']}" if r["tool"] else ""
-        out.append(f"#{r['seq']} {r['ts']} {r['speaker']}/{r['kind']}{tool}\n{r['text']}")
+        text = r["text"] or ""
+        extra = len(text) - READ_EVENT_CHARS
+        if extra > 0:
+            text = (text[:READ_EVENT_CHARS] + f"\n[truncated, {extra} more characters; "
+                    "use recall sql to fetch the rest]")
+        out.append(f"#{r['seq']} {r['ts']} {r['speaker']}/{r['kind']}{tool}\n{text}")
     if more:
         out.append(f"… truncated at {cap} events; continue from {rows[-1]['seq'] + 1}")
     first, last = rows[0]["seq"], rows[-1]["seq"]

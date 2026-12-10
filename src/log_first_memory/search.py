@@ -134,9 +134,10 @@ def search_with_notice(text: str, project: str | None = None, all_projects: bool
                                    speaker, since)
             any_match = to_match_any(text)
             if not hits and any_match != match:
-                hits, _ = _scoped(conn, any_match, scope, project is None, include_bulk,
-                                  speaker, since)
-                notice = PARTIAL_NOTICE if hits else None
+                hits, widened = _scoped(conn, any_match, scope, project is None,
+                                        include_bulk, speaker, since)
+                notice = "\n".join([PARTIAL_NOTICE] + ([widened] if widened else [])) \
+                    if hits else None
         finally:
             conn.close()
         hits.sort(key=lambda h: h.score, reverse=True)

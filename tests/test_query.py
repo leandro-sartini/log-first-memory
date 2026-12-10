@@ -35,6 +35,24 @@ class QueryTest(TempHome):
         self.assertIn(json.dumps({"file_path": "app/router.py"}), out)
         self.assertIn("Caveat: injected by the harness.", out)
 
+    def test_read_truncates_a_long_event(self):
+        sid = "9999ffff-0000-4000-8000-00000000000b"
+        d = Path(self.claude_dir) / "projects" / "long"
+        d.mkdir(parents=True)
+        path = d / f"{sid}.jsonl"
+        path.write_text(json.dumps(generate.row("user", "q" * 4300, uuid="long-1",
+                                                sessionId=sid)) + "\n")
+        conn = db.connect()
+        claude_code.ingest_file(conn, path)
+        conn.close()
+        out = query.read_window(sid[:8], 1, 1)
+        self.assertIn("q" * 4000, out)
+        self.assertNotIn("q" * 4001, out)
+        self.assertTrue(out.endswith(
+            "[truncated, 300 more characters; use recall sql to fetch the rest]"))
+        short = query.read_window(self.basic[:8], 1, 1)
+        self.assertNotIn("truncated", short)
+
     def test_read_logs_use(self):
         os.environ["CLAUDE_CODE_SESSION_ID"] = "caller-123"
         query.read_window(self.basic[:8], 2, 4)

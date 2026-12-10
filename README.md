@@ -104,7 +104,9 @@ Then, still inside Claude Code, type:
 ! recall init
 ```
 
-`recall init` creates the database and loads every transcript already on your disk. It makes no model calls. From then on it works by itself.
+`recall init` creates the database and loads every transcript already on your disk. It makes no model calls. From then on it works by itself. You can run `recall init` again at any time; it resumes file by file and skips what is already loaded.
+
+Disk use: the database is roughly 1.5 times the size of the text it holds, plus the compressed archive copy of each transcript.
 
 Requirements: Python 3.10 or newer with SQLite FTS5, which standard Python builds include. There is nothing else to install. `recall doctor` checks your setup.
 
@@ -162,7 +164,7 @@ Pointers look like `s:1a2b3c4d#17`: the first 8 characters of a session id, then
 | `recall dream [--force] [--backfill N]` | Run the dreamer now. `--backfill N` summarises the newest N sessions that have no summary. |
 | `recall init`, `recall doctor` | Set up and check the installation. |
 
-`search`, `sql`, `read` and `describe` never change your history. A lookup writes one row to the access log, and a `read` also updates the hit counters of pinned entries it covers.
+`search`, `sql`, `read` and `describe` never change your history. A `search`, `sql` or `read` writes one row to the access log (`describe` writes nothing), and a `read` also updates the hit counters of pinned entries it covers. `read` prints at most 4,000 characters of any one event and says how many it left out; `recall sql` fetches the rest.
 
 SQL is what makes the log more than a pile of text. A few questions it answers that text search cannot:
 

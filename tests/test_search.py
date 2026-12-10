@@ -105,6 +105,12 @@ class SearchTest(TempHome):
         self.assertTrue(any("deploy target" in h.snippet for h in hits))
         self.assertTrue(search.format_hits(hits, notice).startswith(notice + "\n"))
 
+    def test_partial_and_widened_notices_are_both_shown(self):
+        hits, notice = search.search_with_notice(f"{generate.OTHER_PHRASE} nonexistentword")
+        self.assertTrue(hits)
+        self.assertEqual(notice.splitlines(), [search.PARTIAL_NOTICE, search.FALLBACK_NOTICE])
+        self.assertTrue(search.format_hits(hits, notice).startswith(notice + "\n"))
+
     def test_no_notice_when_all_words_match(self):
         hits, notice = search.search_with_notice("deploy target")
         self.assertTrue(hits)

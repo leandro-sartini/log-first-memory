@@ -9,7 +9,8 @@ from pathlib import Path
 from .. import config, db, paths
 
 CONVERSATION = ("user", "assistant", "system")
-SKIPPED = ("api-request", "file-history-snapshot", "mode")
+SKIPPED = ("api-request", "api-request-blob", "file-history-snapshot", "mode",
+           "queue-operation")
 # User-type rows whose text is harness output, not something the human typed.
 _NOT_TYPED = ("<bash-stdout>", "<bash-stderr>", "<bash-input>", "<local-command-stdout>",
               "<local-command-stderr>", "<command-name>", "<command-message>",
@@ -86,7 +87,7 @@ def _archive(path: Path, project: str, session: str):
     tmp = dest.with_name(dest.name + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with open(path, "rb") as src, os.fdopen(fd, "wb") as raw, \
-            gzip.GzipFile(fileobj=raw, mode="wb", filename="") as out:
+            gzip.GzipFile(fileobj=raw, mode="wb", filename="", compresslevel=6) as out:
         shutil.copyfileobj(src, out)
     os.chmod(tmp, 0o600)
     os.replace(tmp, dest)

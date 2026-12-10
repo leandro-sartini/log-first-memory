@@ -130,6 +130,18 @@ class IngestTest(TempHome):
         normal = self.conn.execute(q.format("events_fts", "events_fts"), ('"health"',)).fetchall()
         self.assertTrue(normal)
 
+    def test_known_bookkeeping_rows_are_not_unclassified(self):
+        self.ingest_all()
+        self.append("resumed", *[generate.row(t, {"x": 1}, uuid=f"bk-{t}")
+                                 for t in ("api-request-blob", "queue-operation")])
+        self.assertEqual(self.ingest_all()["unclassified"], 0)
+
+    def test_archive_uses_compresslevel_6(self):
+        self.ingest_all()
+        c = self.corpus["basic"]
+        gz = paths.archive_dir() / c["project"] / f"{c['session_id']}.jsonl.gz"
+        self.assertEqual(gz.read_bytes()[8], 0)  # gzip XFL: 0 for levels 3 to 8, 2 for level 9
+
     def test_dreamer_folder_skipped(self):
         slug = paths.project_slug(str(paths.dreamer_cwd()))
         d = self.root / "projects" / slug
