@@ -4,7 +4,7 @@ import os
 import sqlite3
 import sys
 
-from . import cache, db, dreamwrite, paths, query, rules, search
+from . import cache, db, dream, dreamwrite, paths, query, rules, search
 from .ingest import claude_code
 
 NOT_INITIALISED = "log-first-memory is not initialised. Run: recall init"
@@ -146,6 +146,17 @@ def _cmd_dream_write(args) -> str:
     return dreamwrite.retire_suggest(args.rule_id)
 
 
+def _add_dream(sub):
+    sub.add_argument("--force", action="store_true", help="run even if not due")
+    sub.add_argument("--backfill", type=int, default=0, metavar="N",
+                     help="summarise the newest N sessions that lack a summary")
+
+
+def _cmd_dream(args) -> str:
+    code = dream.run(args.force, args.backfill)
+    return {0: "dream complete", 1: "dream skipped", 2: "dream failed"}[code]
+
+
 # name -> (help, argument setup or None, handler). Later tasks add rows here.
 COMMANDS = {
     "describe": ("show tables, counts and the pointer format", None, _cmd_describe),
@@ -155,6 +166,7 @@ COMMANDS = {
     "render": ("write hot.md and print the pinned cache", None, _cmd_render),
     "rules": ("review behaviour-rule proposals", _add_rules, _cmd_rules),
     "dream-write": ("validated writes for the dreamer", _add_dream_write, _cmd_dream_write),
+    "dream": ("run the background dreamer", _add_dream, _cmd_dream),
     "ingest": ("ingest transcripts into the log", _add_ingest, _cmd_ingest),
 }
 

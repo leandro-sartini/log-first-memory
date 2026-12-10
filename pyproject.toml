@@ -15,3 +15,6 @@ recall = "log_first_memory.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+log_first_memory = ["dreamer_prompt.md"]
