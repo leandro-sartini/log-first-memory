@@ -5,6 +5,7 @@ import re
 import shlex
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from tests.helpers import TempHome
 from log_first_memory import cache, cli, db, dream, paths
@@ -174,6 +175,23 @@ class DreamTest(TempHome):
         self.assertEqual(dream.run(now=NOW), 2)
         self.assertEqual(self.meta("last_dream_status"), "dreamer command not found")
         self.assertEqual(self.meta("dreamed_through"), START)
+
+    def test_unlaunchable_command_is_recorded(self):
+        self.add_sessions(3)
+        self.configure()
+        with mock.patch.object(dream.subprocess, "run", side_effect=PermissionError("denied")):
+            self.assertEqual(dream.run(now=NOW), 2)
+        self.assertIn("denied", self.meta("last_dream_status"))
+        self.assertEqual(self.meta("dreamed_through"), START)
+
+    def test_force_with_no_sessions_skips_the_model(self):
+        self.configure()
+        out = os.path.join(self._tmp, "input.json")
+        self.setenv("FAKE_DREAMER_INPUT_OUT", out)
+        self.assertEqual(dream.run(force=True, now=NOW), 1)
+        self.assertEqual(dream.run(force=True, backfill=2, now=NOW), 1)
+        self.assertFalse(os.path.exists(out))
+        self.assertIsNone(self.meta("last_dream_at"))
 
     def test_lock(self):
         self.add_sessions(3)

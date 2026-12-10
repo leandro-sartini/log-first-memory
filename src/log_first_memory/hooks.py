@@ -27,8 +27,14 @@ def session_start(payload: dict) -> str:
     cwd = payload.get("cwd")
     conn = db.connect()
     try:
-        claude_code.ingest_all(conn, only_changed=True)
-        _spawn_if_due(conn)
+        try:
+            claude_code.ingest_all(conn, only_changed=True)
+        except Exception:
+            pass  # a failed catch-up must not hide the pinned block
+        try:
+            _spawn_if_due(conn)
+        except Exception:
+            pass
         text = cache.render(conn, project=paths.project_slug(cwd) if isinstance(cwd, str)
                             else None)
         pending = rules.pending_count(conn)

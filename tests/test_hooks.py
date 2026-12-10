@@ -107,6 +107,20 @@ class HooksTest(TempHome):
                         side_effect=AssertionError("re-read unchanged file")):
             hooks.session_start({"cwd": generate.SHOP_CWD})
 
+    def test_start_returns_block_when_ingest_raises(self):
+        self.init()
+        self.add_fact("pinned fact survives")
+        with mock.patch.object(claude_code, "ingest_all", side_effect=RuntimeError("boom")):
+            out = hooks.session_start({"cwd": generate.SHOP_CWD})
+        self.assertIn("pinned fact survives", out)
+
+    def test_start_returns_block_when_due_check_raises(self):
+        self.init()
+        self.add_fact("pinned fact survives")
+        with mock.patch.object(dream, "is_due", side_effect=RuntimeError("boom")):
+            out = hooks.session_start({"cwd": generate.SHOP_CWD})
+        self.assertIn("pinned fact survives", out)
+
     def test_end_ingests_given_transcript(self):
         self.init()
         self.write_corpus()

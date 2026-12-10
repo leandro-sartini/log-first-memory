@@ -108,6 +108,8 @@ def _run_dreamer(conn, prompt: str) -> tuple[bool, str]:
         return False, "dreamer command not found"
     except subprocess.TimeoutExpired:
         return False, "dreamer timed out"
+    except OSError as exc:
+        return False, f"dreamer could not start: {exc}"
     if done.returncode == 0:
         return True, "ok"
     err = done.stderr.decode("utf-8", errors="replace")[-500:]
@@ -135,6 +137,8 @@ def run(force: bool = False, backfill: int = 0, now: datetime | None = None) -> 
                 sessions = backfill_sessions(conn, backfill)
             else:
                 sessions = pending_sessions(conn, cfg["dream_max_sessions"])
+            if not sessions:
+                return SKIPPED
             ok, status = _run_dreamer(conn, build_prompt(conn, sessions, now))
             db.set_meta(conn, "last_dream_at", cache._iso(now))
             db.set_meta(conn, "last_dream_status", status)
