@@ -1,9 +1,10 @@
 """Command line entry point: argparse wiring only."""
 import argparse
+import os
 import sqlite3
 import sys
 
-from . import cache, db, paths, query, search
+from . import cache, db, dreamwrite, paths, query, rules, search
 from .ingest import claude_code
 
 NOT_INITIALISED = "log-first-memory is not initialised. Run: recall init"
@@ -77,6 +78,74 @@ def _cmd_render(args) -> str:
         conn.close()
 
 
+def _add_rules(sub):
+    acts = sub.add_subparsers(dest="action")
+    lst = acts.add_parser("list", help="show rules grouped by what needs attention")
+    lst.add_argument("--all", action="store_true", help="include retired and rejected")
+    for name in ("approve", "reject", "retire"):
+        acts.add_parser(name).add_argument("id", type=int)
+    edit = acts.add_parser("edit")
+    edit.add_argument("id", type=int)
+    edit.add_argument("text")
+
+
+def _cmd_rules(args) -> str:
+    conn = db.connect()
+    try:
+        action = args.action or "list"
+        if action == "list":
+            return rules.format_listing(conn, getattr(args, "all", False))
+        if action == "edit":
+            rules.edit(conn, args.id, args.text)
+        else:
+            getattr(rules, action)(conn, args.id)
+        return f"rule {args.id}: {action} done"
+    finally:
+        conn.close()
+
+
+def _add_dream_write(sub):
+    acts = sub.add_subparsers(dest="dw_action", required=True)
+    s = acts.add_parser("summary")
+    s.add_argument("session")
+    s.add_argument("text")
+    f = acts.add_parser("fact")
+    f.add_argument("text")
+    f.add_argument("--ref", action="append", default=[], dest="refs")
+    f.add_argument("--scope", default="global")
+    sp = acts.add_parser("supersede")
+    for a in ("old_ref", "new_ref", "note"):
+        sp.add_argument(a)
+    p = acts.add_parser("propose-rule")
+    p.add_argument("ref")
+    p.add_argument("--text")
+    p.add_argument("--matches", type=int)
+    p.add_argument("--standing", action="store_true")
+    p.add_argument("--scope", default="global")
+    t = acts.add_parser("touch")
+    t.add_argument("cache_id", type=int)
+    t.add_argument("session")
+    acts.add_parser("retire-suggest").add_argument("rule_id", type=int)
+
+
+def _cmd_dream_write(args) -> str:
+    if os.environ.get("LOG_FIRST_MEMORY_DREAMER") != "1":
+        raise ValueError("dream-write is only available to the dreamer")
+    a = args.dw_action
+    if a == "summary":
+        return dreamwrite.summary(args.session, args.text)
+    if a == "fact":
+        return dreamwrite.fact(args.text, args.refs, args.scope)
+    if a == "supersede":
+        return dreamwrite.supersede(args.old_ref, args.new_ref, args.note)
+    if a == "propose-rule":
+        return dreamwrite.propose_rule(args.ref, args.text, args.matches, args.standing,
+                                       args.scope)
+    if a == "touch":
+        return dreamwrite.touch(args.cache_id, args.session)
+    return dreamwrite.retire_suggest(args.rule_id)
+
+
 # name -> (help, argument setup or None, handler). Later tasks add rows here.
 COMMANDS = {
     "describe": ("show tables, counts and the pointer format", None, _cmd_describe),
@@ -84,6 +153,8 @@ COMMANDS = {
     "sql": ("run one read-only SELECT", _add_sql, _cmd_sql),
     "search": ("ranked full-text search", _add_search, _cmd_search),
     "render": ("write hot.md and print the pinned cache", None, _cmd_render),
+    "rules": ("review behaviour-rule proposals", _add_rules, _cmd_rules),
+    "dream-write": ("validated writes for the dreamer", _add_dream_write, _cmd_dream_write),
     "ingest": ("ingest transcripts into the log", _add_ingest, _cmd_ingest),
 }
 
