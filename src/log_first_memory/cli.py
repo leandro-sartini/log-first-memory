@@ -5,8 +5,8 @@ import os
 import sqlite3
 import sys
 
-from . import cache, db, doctor, dream, dreamwrite, hooks, paths, query, rules, search, stats
-from .ingest import claude_code
+from . import (cache, db, doctor, dream, dreamwrite, hooks, ingest, paths, query, rules,
+               search, stats)
 
 NOT_INITIALISED = "log-first-memory is not initialised. Run: recall init"
 
@@ -41,11 +41,12 @@ def _add_ingest(sub):
 
 
 def _cmd_ingest(args) -> str:
+    adapter = ingest.get("claude-code")
     conn = db.connect()
     try:
         if args.path:
-            return f"ingested {claude_code.ingest_file(conn, args.path)} events"
-        r = claude_code.ingest_all(conn)
+            return f"ingested {adapter.ingest_file(conn, args.path)} events"
+        r = adapter.ingest_all(conn)
         failed = f", {r['failed']} files failed and will be retried" if r["failed"] else ""
         return (f"ingested {r['events']} events from {r['files']} files "
                 f"({r['unclassified']} unclassified rows{failed})")

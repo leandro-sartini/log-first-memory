@@ -8,8 +8,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import cache, db, paths
-from .ingest import claude_code
+from . import cache, db, ingest, paths
 
 FTS5_MISSING = ("This Python's SQLite has no FTS5 support; log-first-memory needs it. "
                 "Try a python.org or Homebrew Python.")
@@ -26,7 +25,7 @@ def init() -> int:
         for key in ("installed_at", "dreamed_through"):
             if db.get_meta(conn, key) is None:
                 db.set_meta(conn, key, now)
-        result = claude_code.ingest_all(
+        result = ingest.get("claude-code").ingest_all(
             conn, progress=lambda n: print(f"progress: {n} files ingested", flush=True))
         cache.write_hot(conn)
         sessions = conn.execute("SELECT count(*) FROM sessions").fetchone()[0]

@@ -7,7 +7,8 @@ from . import paths
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(
     id TEXT PRIMARY KEY, project TEXT, cwd TEXT, started_at TEXT, ended_at TEXT,
-    event_count INTEGER, source_path TEXT, is_dreamer INTEGER DEFAULT 0);
+    event_count INTEGER, source_path TEXT, is_dreamer INTEGER DEFAULT 0,
+    agent TEXT NOT NULL DEFAULT 'claude-code');
 CREATE TABLE IF NOT EXISTS events(
     id INTEGER PRIMARY KEY, session_id TEXT, seq INTEGER, ts TEXT, uuid TEXT,
     block INTEGER, kind TEXT, speaker TEXT, tool TEXT, text TEXT,
@@ -53,6 +54,15 @@ def FTS5_AVAILABLE() -> bool:
         conn.close()
 
 
+def _migrate(conn) -> None:
+    """Bring a database made by an older version up to date. Only adds; never drops."""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]
+    if "agent" not in cols:
+        with conn:
+            conn.execute("ALTER TABLE sessions "
+                         "ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude-code'")
+
+
 def connect(readonly: bool = False) -> sqlite3.Connection:
     path = paths.db_path()
     if readonly:
@@ -68,6 +78,7 @@ def connect(readonly: bool = False) -> sqlite3.Connection:
         conn.execute("PRAGMA busy_timeout=10000")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        _migrate(conn)
     finally:
         os.umask(old_umask)
     os.chmod(path, 0o600)
