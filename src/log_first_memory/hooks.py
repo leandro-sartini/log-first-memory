@@ -3,8 +3,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import cache, db, dream, paths, rules
-from .ingest import claude_code
+from . import cache, db, dream, ingest, paths, rules
 
 NOT_INITIALISED = "log-first-memory is installed but not initialised. Run: recall init"
 OUTPUT_CAP = 9900
@@ -28,7 +27,7 @@ def session_start(payload: dict) -> str:
     conn = db.connect()
     try:
         try:
-            claude_code.ingest_all(conn, only_changed=True)
+            ingest.ingest_all_sources(conn, only_changed=True)
         except Exception:
             pass  # a failed catch-up must not hide the pinned block
         try:
@@ -54,7 +53,7 @@ def session_end(payload: dict) -> None:
     try:
         transcript = payload.get("transcript_path")
         if isinstance(transcript, str) and Path(transcript).is_file():
-            claude_code.ingest_file(conn, Path(transcript))
+            ingest.get("claude-code").ingest_file(conn, Path(transcript))
         _spawn_if_due(conn)
     finally:
         conn.close()

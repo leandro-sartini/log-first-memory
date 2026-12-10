@@ -1,6 +1,6 @@
 # log-first-memory
 
-**Memory for Claude Code that never throws anything away.**
+**Memory for coding agents that never throws anything away.**
 
 ![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-d97757)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab)
@@ -117,6 +117,16 @@ The plugin's `bin/` folder is on the PATH only inside Claude Code's Bash tool. T
 
 </details>
 
+## Other agents
+
+Claude Code has the native transcript adapter and the packaged hooks, so the quick start above is the full path for it. Any other agent that can run a shell command can use the memory too:
+
+- Put `bin/` on your PATH, run `recall init`, and paste the output of `recall instructions` into the agent's instruction file. The agent can then search everything already ingested.
+- To feed that agent's own sessions in, write them in the neutral `events-jsonl` format into the inbox folder, or call `recall log` from its hooks or wrapper.
+- The dreamer can run on any agent that meets a small command contract.
+
+Details and exact commands are in [docs/other-agents.md](docs/other-agents.md).
+
 ## What happens while you work
 
 1. **Ingest.** When a session ends, its transcript is added to the log. Session start also catches up on anything missed.
@@ -160,7 +170,9 @@ Pointers look like `s:1a2b3c4d#17`: the first 8 characters of a session id, then
 | `recall rules` | List rule proposals (inside Claude Code, you decide them with `/log-first-memory:rules`). Subcommands: `list [--all]`, `approve ID`, `reject ID`, `retire ID`, `edit ID "<text>"`. |
 | `recall stats [--weeks N]` | Weekly figures (default 8 weeks). See [docs/how-it-works.md](docs/how-it-works.md). |
 | `recall render` | Rewrite `hot.md` and print the pinned block. |
-| `recall ingest [--path FILE]` | Ingest all transcripts, or one file. |
+| `recall ingest [--format NAME] [--path P]` | Ingest every configured source, or one file or folder. `--format` picks the adapter (`claude-code`, `events-jsonl`); `--path` alone means `claude-code`. |
+| `recall log --session ID --role user\|agent\|tool [TEXT]` | Append one event from any agent, without a transcript. Options: `--tool`, `--project`, `--agent`, `--ts`. Text comes from the argument or standard input. Prints the new pointer. |
+| `recall instructions [--agent NAME]` | Print a block to paste into any agent's instruction file. |
 | `recall dream [--force] [--backfill N]` | Run the dreamer now. `--backfill N` summarises the newest N sessions that have no summary. |
 | `recall init`, `recall doctor` | Set up and check the installation. |
 
@@ -223,7 +235,7 @@ Two environment variables change where things live:
 | Variable | Meaning | Default |
 |---|---|---|
 | `LOG_FIRST_MEMORY_HOME` | The data directory. | `~/.log-first-memory` |
-| `LOG_FIRST_MEMORY_TRANSCRIPTS` | Where transcripts are read from. It is the directory that holds the per-project folders, and it takes precedence over `CLAUDE_CONFIG_DIR`. | `~/.claude/projects` |
+| `LOG_FIRST_MEMORY_TRANSCRIPTS` | Where Claude Code transcripts are read from (it does not affect other `sources`). It is the directory that holds the per-project folders, and it takes precedence over `CLAUDE_CONFIG_DIR`. | `~/.claude/projects` |
 
 <details>
 <summary>All settings in <code>config.json</code></summary>
@@ -251,6 +263,7 @@ Settings go in `config.json` in the data directory. Any key you leave out keeps 
 | `dream_max_sessions` | 20 | Sessions handled per run. |
 | `dreamer_enabled` | true | Set to false to disable the dreamer. |
 | `archive_transcripts` | true | Keep a compressed copy of each transcript. |
+| `sources` | `[{"format": "claude-code"}]` | What to ingest. Each entry is `{"format": NAME, "path": DIR_OR_FILE}`. `path` is optional for `claude-code` and required otherwise. A directory of `events-jsonl` is scanned recursively for `*.jsonl`. The `inbox/` folder in the data directory is always scanned too. |
 | `dreamer_cmd` | `["claude","-p","--model","haiku","--no-session-persistence","--tools","Bash","--allowedTools","Bash(recall *)","--disallowedTools","Agent","mcp__*","--permission-mode","dontAsk","--max-turns","120"]` | Command that runs the dreamer. The default uses Haiku, gives it only the shell tool, allows only `recall` commands and no subagents or MCP tools. A custom `dreamer_cmd` receives the prompt on standard input. |
 
 </details>
@@ -267,7 +280,7 @@ These additions have not been benchmarked. This project makes no claim about how
 
 ## Limitations
 
-- **Claude Code only.** Ingest sits behind an adapter, so other tools could be added later.
+- **Native support is for Claude Code only.** The native transcript adapter and the packaged hooks exist for Claude Code. Other agents use the neutral `events-jsonl` format or `recall log`. These have been tested with synthetic data only, not with specific other products.
 - **The transcript format is undocumented** and may change. Ingest skips row types it does not recognise, and `recall doctor` reports how many it skipped. A format change could break ingest until it is updated.
 - **A read is a coarse signal of usefulness.** Someone may open a passage and find it useless, and it still counts. The cache can pin things that were not worth pinning.
 - **Ranking is simple.** Search favours newer statements and your own words, but a shorter, older statement can still outrank a newer one. The superseded mark, shown under the old result, is the reliable signal.

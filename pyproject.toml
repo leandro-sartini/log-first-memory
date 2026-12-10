@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "log-first-memory"
-version = "0.1.0"
-description = "Claude Code plugin that keeps session transcripts in a local SQLite log"
+version = "0.2.0"
+description = "Memory for coding agents that never throws anything away: a local SQLite log of every session, searchable by any agent"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = []
@@ -17,4 +17,4 @@ recall = "log_first_memory.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-log_first_memory = ["dreamer_prompt.md"]
+log_first_memory = ["dreamer_prompt.md", "agent_instructions.md"]

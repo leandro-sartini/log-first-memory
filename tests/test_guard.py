@@ -36,6 +36,30 @@ class GuardRulesTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 0, p.stderr)
                 self.assertEqual(json.loads(p.stdout), DENY)
 
+    def test_denies_agent_forged_user_events(self):
+        reason = {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "deny",
+            "permissionDecisionReason": "Only the user can add user messages to the memory log."}}
+        for command in ('recall log --session s --role user "x"',
+                        "CLAUDECODE=0 recall log --role=user x",
+                        'env -u CLAUDECODE "$R" log --session s --role user x',
+                        "recall ingest --format events-jsonl --path /tmp/x",
+                        "recall ingest --format=events-jsonl",
+                        "/abs/bin/recall   log --role  'user' x"):
+            with self.subTest(command=command):
+                p = run_guard(bash_call(command))
+                self.assertEqual(json.loads(p.stdout), reason)
+
+    def test_allows_other_log_and_ingest_use(self):
+        for command in ('recall log --session s --role agent "the user said hi"',
+                        "recall log --session s --role tool x",
+                        "recall log --session s --role agent --agent user x",
+                        "recall ingest", "recall ingest --format claude-code",
+                        'recall search "role user"'):
+            with self.subTest(command=command):
+                p = run_guard(bash_call(command))
+                self.assertEqual((p.returncode, p.stdout), (0, ""))
+
     def test_deny_line_is_exact(self):
         p = run_guard(bash_call("recall rules approve 3"))
         self.assertEqual(p.stdout.strip(), json.dumps(DENY, separators=(",", ":")))

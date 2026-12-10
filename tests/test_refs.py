@@ -8,6 +8,7 @@ class RefsTest(TempHome):
     def test_ref_roundtrip(self):
         self.assertEqual(refs.format_ref("4f2a9c1e-aaaa", 118), "s:4f2a9c1e#118")
         self.assertEqual(refs.parse_ref(refs.format_ref("4f2a9c1e-aaaa", 118)), ("4f2a9c1e", 118))
+        self.assertEqual(refs.parse_ref("s:0a1b2c3d#4"), ("0a1b2c3d", 4))
         for bad in ("nope", "s:#3", "s:abc#", "s:abc#x"):
             with self.assertRaises(ValueError):
                 refs.parse_ref(bad)

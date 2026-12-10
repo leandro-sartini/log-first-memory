@@ -77,7 +77,22 @@ class DoctorTest(TempHome):
         self.assertIn("transcripts", results["transcripts"][1])
         self.assertIn("30", results["retention"][1])
         self.assertTrue(results["retention"][0])
-        self.assertTrue(results["claude"][0])  # a warning, never a failure
+        self.assertTrue(results["dreamer"][0])  # a warning, never a failure
+        self.assertTrue(results["sources"][0], results["sources"])
+
+    def test_no_claude_code_directory_is_a_warning_and_has_no_retention_line(self):
+        init_quietly()
+        results = self.results()
+        ok, msg = results["transcripts"]
+        self.assertTrue(ok)
+        self.assertIn("Claude Code transcripts were not found", msg)
+        self.assertIn("other sources still work", msg)
+        self.assertNotIn("retention", results)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            doctor.report()
+        self.assertRegex(out.getvalue(), r"(?m)^warn transcripts: ")
+        self.assertNotIn("FAIL transcripts", out.getvalue())
 
     def test_doctor_reports_overridden_transcripts_dir(self):
         other = Path(self._tmp) / "other"
@@ -104,6 +119,7 @@ class DoctorTest(TempHome):
         self.assertFalse(results["database"][0])
 
     def test_retention_read_from_settings(self):
+        generate.write_corpus(Path(self.claude_dir))
         Path(self.claude_dir, "settings.json").write_text(
             json.dumps({"cleanupPeriodDays": 90}), encoding="utf-8")
         self.assertIn("90", self.results()["retention"][1])
@@ -116,11 +132,46 @@ class DoctorTest(TempHome):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(doctor.report(), 1)
 
-    def test_missing_claude_is_a_warning(self):
+    def test_missing_dreamer_command_is_a_warning(self):
         with mock.patch("shutil.which", return_value=None):
-            ok, msg = self.results()["claude"]
+            ok, msg = self.results()["dreamer"]
         self.assertTrue(ok)
-        self.assertIn("dreamer will not run", msg)
+        self.assertIn("claude is not on PATH", msg)
+        self.assertIn("need a dreamer command", msg)
+        self.assertIn("search works without it", msg)
+
+    def test_dreamer_check_follows_dreamer_cmd(self):
+        init_quietly()
+        Path(self.home, "config.json").write_text(json.dumps({"dreamer_cmd": ["my-agent", "-x"]}))
+        seen = []
+        with mock.patch("shutil.which", side_effect=lambda n: seen.append(n) and None):
+            ok, msg = self.results()["dreamer"]
+        self.assertEqual(seen, ["my-agent"])
+        self.assertTrue(ok)
+        self.assertIn("my-agent is not on PATH", msg)
+        with mock.patch("shutil.which", return_value="/bin/my-agent"):
+            ok, msg = self.results()["dreamer"]
+        self.assertEqual((ok, msg), (True, "my-agent found on PATH"))
+
+    def test_malformed_dreamer_cmd_is_still_only_a_warning(self):
+        init_quietly()
+        Path(self.home, "config.json").write_text(json.dumps({"dreamer_cmd": []}))
+        ok, msg = self.results()["dreamer"]
+        self.assertTrue(ok)
+        self.assertIn("warning", msg)
+
+    def test_doctor_reports_sources_and_flags_a_missing_path(self):
+        init_quietly()
+        Path(self.home, "config.json").write_text(json.dumps({"sources": [
+            {"format": "claude-code"}, {"format": "events-jsonl", "path": "/no/such/dir"}]}))
+        ok, msg = self.results()["sources"]
+        self.assertTrue(ok)
+        self.assertIn("/no/such/dir (missing)", msg)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(doctor.report(), 0)  # still not a failing exit code
+        self.assertRegex(out.getvalue(), r"(?m)^warn sources: ")
+        self.assertNotIn("FAIL sources", out.getvalue())
 
     def test_cli_wiring(self):
         for argv in (["init"], ["doctor"], ["hook", "session-start"]):

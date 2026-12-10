@@ -8,8 +8,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import cache, db, paths
-from .ingest import claude_code
+from . import cache, config, db, ingest, paths
 
 FTS5_MISSING = ("This Python's SQLite has no FTS5 support; log-first-memory needs it. "
                 "Try a python.org or Homebrew Python.")
@@ -21,12 +20,15 @@ def init() -> int:
         print(FTS5_MISSING, file=sys.stderr)
         return 1
     conn = db.connect()
+    inbox = paths.inbox_dir()
+    inbox.mkdir(exist_ok=True)
+    os.chmod(inbox, 0o700)
     try:
         now = datetime.now(timezone.utc).strftime(cache._TS_FORMAT)
         for key in ("installed_at", "dreamed_through"):
             if db.get_meta(conn, key) is None:
                 db.set_meta(conn, key, now)
-        result = claude_code.ingest_all(
+        result = ingest.ingest_all_sources(
             conn, progress=lambda n: print(f"progress: {n} files ingested", flush=True))
         cache.write_hot(conn)
         sessions = conn.execute("SELECT count(*) FROM sessions").fetchone()[0]
@@ -85,6 +87,35 @@ def _database_checks(db_file: Path) -> list[tuple[str, bool, str]]:
                                    "at ingest (they are skipped, not stored)")]
 
 
+def _dreamer_check(cfg: dict) -> tuple[str, bool, str]:
+    cmd = cfg.get("dreamer_cmd")
+    exe = cmd[0] if isinstance(cmd, list) and cmd and isinstance(cmd[0], str) else None
+    if exe and shutil.which(exe):
+        return ("dreamer", True, f"{exe} found on PATH")
+    return ("dreamer", True,
+            f"warning: {exe or 'the dreamer command'} is not on PATH. Summaries, pinned "
+            "facts and rule proposals need a dreamer command (dreamer_cmd in config.json); "
+            "search works without it")
+
+
+def _sources_check(cfg: dict) -> tuple[str, bool, str]:
+    parts, ok, warn = [], True, False
+    for fmt, path in ingest.configured_sources(cfg):
+        if fmt not in ingest.ADAPTERS:
+            parts.append(f"{fmt} (unknown format)")
+            ok = False
+        elif fmt != "claude-code" and not path:
+            parts.append(f"{fmt} (no path)")
+            ok = False
+        elif path and not Path(path).expanduser().exists():
+            parts.append(f"{fmt}: {path} (missing)")
+            warn = True
+        else:
+            parts.append(f"{fmt}: {path}" if path else fmt)
+    text = "; ".join(parts) or "none configured"
+    return ("sources", ok, f"warning: {text}" if ok and warn else text)
+
+
 def check() -> list[tuple[str, bool, str]]:
     """(name, ok, message) per check. Reads only; never creates or changes anything."""
     version = ".".join(map(str, sys.version_info[:3]))
@@ -100,24 +131,30 @@ def check() -> list[tuple[str, bool, str]]:
     out.append(("permissions", not problems,
                 "; ".join(problems) or ("data dir 700, database 600"
                                         if dir_mode is not None else "no data dir yet")))
+    cfg = config.load() if home.is_dir() else config.DEFAULTS  # load() would create home
     root = paths.transcripts_root()
     if root.is_dir():
         n = len(list(root.glob("*/*.jsonl")))
         out.append(("transcripts", True, f"{root} holds {n} transcripts"))
     else:
-        out.append(("transcripts", False, f"{root} does not exist"))
+        out.append(("transcripts", True,
+                    f"warning: Claude Code transcripts were not found at {root}; "
+                    "other sources still work"))
     out += _database_checks(home / "memory.db")
-    out.append(("claude", True, "claude found on PATH" if shutil.which("claude")
-                else "warning: claude is not on PATH, so the dreamer will not run"))
-    days = _retention_days()
-    out.append(("retention", True,
-                f"Claude Code keeps transcripts for {days} days (cleanupPeriodDays); "
-                "older ones are gone unless log-first-memory archived them"))
+    out.append(_dreamer_check(cfg))
+    out.append(_sources_check(cfg) if home.is_dir()
+               else ("sources", True, "no data dir yet"))
+    if root.is_dir():
+        days = _retention_days()
+        out.append(("retention", True,
+                    f"Claude Code keeps transcripts for {days} days (cleanupPeriodDays); "
+                    "older ones are gone unless log-first-memory archived them"))
     return out
 
 
 def report() -> int:
     results = check()
     for name, ok, message in results:
-        print(f"{'ok  ' if ok else 'FAIL'} {name}: {message}")
+        status = "FAIL" if not ok else "warn" if message.startswith("warning:") else "ok  "
+        print(f"{status} {name}: {message}")
     return 1 if any(not ok for name, ok, _ in results if name in ("python", "fts5")) else 0

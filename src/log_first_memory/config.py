@@ -1,4 +1,5 @@
 """Defaults overlaid by config.json in the data directory."""
+import copy
 import json
 
 from . import paths
@@ -23,6 +24,7 @@ DEFAULTS = {
     "dream_max_sessions": 20,
     "dreamer_enabled": True,
     "archive_transcripts": True,
+    "sources": [{"format": "claude-code"}],
     "dreamer_cmd": ["claude", "-p", "--model", "haiku", "--no-session-persistence",
                     "--tools", "Bash", "--allowedTools", "Bash(recall *)",
                     "--disallowedTools", "Agent", "mcp__*", "--permission-mode", "dontAsk",
@@ -31,7 +33,7 @@ DEFAULTS = {
 
 
 def load() -> dict:
-    cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in DEFAULTS.items()}
+    cfg = copy.deepcopy(DEFAULTS)
     try:
         with open(paths.config_path(), encoding="utf-8") as f:
             data = json.load(f)
@@ -39,4 +41,6 @@ def load() -> dict:
         return cfg
     if isinstance(data, dict):
         cfg.update({k: v for k, v in data.items() if k in DEFAULTS})
+    if not isinstance(cfg["sources"], list):
+        cfg["sources"] = copy.deepcopy(DEFAULTS["sources"])
     return cfg
