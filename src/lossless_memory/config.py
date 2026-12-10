@@ -1,0 +1,39 @@
+"""Defaults overlaid by config.json in the data directory."""
+import json
+
+from . import paths
+
+DEFAULTS = {
+    "bulk_chars": 4000,
+    "promote_reads": 3,
+    "promote_sessions": 2,
+    "promote_window_days": 30,
+    "evict_active_days": 45,
+    "retire_rule_active_days": 90,
+    "budget_lines": 150,
+    "budget_rules": 40,
+    "render_max_chars": 9000,
+    "line_max_chars": 200,
+    "sql_max_rows": 200,
+    "sql_max_chars": 20000,
+    "read_max_events": 60,
+    "dream_min_sessions": 3,
+    "dream_min_hours": 24,
+    "dream_max_sessions": 20,
+    "dreamer_enabled": True,
+    "archive_transcripts": True,
+    "dreamer_cmd": ["claude", "-p", "--model", "haiku", "--no-session-persistence",
+                    "--allowedTools", "Bash(recall *)"],
+}
+
+
+def load() -> dict:
+    cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in DEFAULTS.items()}
+    try:
+        with open(paths.config_path(), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return cfg
+    if isinstance(data, dict):
+        cfg.update({k: v for k, v in data.items() if k in DEFAULTS})
+    return cfg

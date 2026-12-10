@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lossless-memory"
+version = "0.1.0"
+description = "Claude Code plugin that keeps session transcripts in a local SQLite log"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+recall = "lossless_memory.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
