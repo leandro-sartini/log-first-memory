@@ -1,0 +1,167 @@
+"""Turns Claude Code transcript rows into events."""
+import gzip
+import json
+import os
+import shutil
+from pathlib import Path
+
+from .. import config, paths
+
+CONVERSATION = ("user", "assistant", "system")
+SKIPPED = ("api-request", "file-history-snapshot", "mode")
+
+
+def _flatten(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content
+                         if isinstance(b, dict) and b.get("type") == "text"
+                         and isinstance(b.get("text"), str))
+    return ""
+
+
+def classify(row: dict) -> list[dict]:
+    """Zero or more event dicts (kind, speaker, tool, text, block) for one row."""
+    typ = row.get("type")
+    if typ not in CONVERSATION:
+        return []
+    out = []
+
+    def add(block, kind, speaker, text, tool=None):
+        if text:
+            out.append({"kind": kind, "speaker": speaker, "tool": tool,
+                        "text": text, "block": block})
+
+    if typ == "system":
+        content = row.get("content")
+        if content is None and isinstance(row.get("message"), dict):
+            content = row["message"].get("content")
+        add(0, "system", "agent", _flatten(content))
+        return out
+
+    msg = row.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, str):
+        content = [{"type": "text", "text": content}]
+    if not isinstance(content, list):
+        return []
+    typed_speaker = "tool" if row.get("isMeta") else "user"
+    for i, b in enumerate(content):
+        if not isinstance(b, dict):
+            continue
+        bt = b.get("type")
+        if typ == "user":
+            if bt == "text":
+                add(i, "user_text", typed_speaker, b.get("text") or "")
+            elif bt == "tool_result":
+                add(i, "tool_result", "tool", _flatten(b.get("content")))
+        else:
+            if bt == "text":
+                add(i, "assistant_text", "agent", b.get("text") or "")
+            elif bt == "thinking":
+                add(i, "thinking", "agent", b.get("thinking") or "")
+            elif bt == "tool_use":
+                add(i, "tool_use", "agent", json.dumps(b.get("input")), tool=b.get("name"))
+    return out
+
+
+def _archive(path: Path, project: str, session: str):
+    dest = paths.archive_dir() / project / f"{session}.jsonl.gz"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".tmp")
+    with open(path, "rb") as src, gzip.open(tmp, "wb") as out:
+        shutil.copyfileobj(src, out)
+    os.replace(tmp, dest)
+
+
+def _ingest(conn, path: Path, cfg: dict) -> tuple[int, int]:
+    """Returns (new events, unclassified rows)."""
+    path = Path(path)
+    project = path.parent.name
+    if project == paths.project_slug(str(paths.dreamer_cwd())):
+        return 0, -1
+    session = path.stem
+    st = os.stat(path)
+    state = conn.execute("SELECT byte_offset FROM ingest_state WHERE source_path=?",
+                         (str(path),)).fetchone()
+    offset = state[0] if state else 0
+    if offset > st.st_size:  # truncated or replaced: start over, uuids dedupe
+        offset = 0
+    if state and offset == st.st_size:
+        return 0, 0
+
+    new_events = unclassified = 0
+    cwd = None
+    with open(path, "rb") as f, conn:
+        f.seek(offset)
+        seq = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id=?",
+                           (session,)).fetchone()[0]
+        for line in f:
+            if not line.endswith(b"\n"):
+                break  # partial last line: leave it for the next run
+            offset += len(line)
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict):
+                continue
+            if row.get("type") not in CONVERSATION + SKIPPED:
+                unclassified += 1
+                continue
+            cwd = cwd or row.get("cwd")
+            for ev in classify(row):
+                bulk = int(ev["kind"] in ("tool_result", "thinking")
+                           or len(ev["text"]) > cfg["bulk_chars"])
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO events(session_id, seq, ts, uuid, block, kind, "
+                    "speaker, tool, text, bulk, sidechain) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (session, seq + 1, row.get("timestamp"), row.get("uuid"), ev["block"],
+                     ev["kind"], ev["speaker"], ev["tool"], ev["text"], bulk,
+                     int(bool(row.get("isSidechain")))))
+                if cur.rowcount == 0:
+                    continue
+                seq += 1
+                new_events += 1
+                if not bulk:
+                    conn.execute("INSERT INTO events_fts(rowid, text) VALUES (?, ?)",
+                                 (cur.lastrowid, ev["text"]))
+                conn.execute("INSERT INTO events_fts_all(rowid, text) VALUES (?, ?)",
+                             (cur.lastrowid, ev["text"]))
+        if new_events:
+            conn.execute(
+                "INSERT OR IGNORE INTO sessions(id, project, cwd, source_path) VALUES(?,?,?,?)",
+                (session, project, cwd, str(path)))
+            conn.execute(
+                "UPDATE sessions SET cwd=COALESCE(cwd, ?), "
+                "started_at=(SELECT MIN(ts) FROM events WHERE session_id=?), "
+                "ended_at=(SELECT MAX(ts) FROM events WHERE session_id=?), "
+                "event_count=(SELECT COUNT(*) FROM events WHERE session_id=?) WHERE id=?",
+                (cwd, session, session, session, session))
+        conn.execute(
+            "INSERT INTO ingest_state(source_path, byte_offset, mtime) VALUES(?,?,?) "
+            "ON CONFLICT(source_path) DO UPDATE SET byte_offset=excluded.byte_offset, "
+            "mtime=excluded.mtime", (str(path), offset, st.st_mtime))
+    if cfg["archive_transcripts"]:
+        _archive(path, project, session)
+    return new_events, unclassified
+
+
+def ingest_file(conn, path: Path) -> int:
+    """New events written from one transcript file."""
+    return _ingest(conn, Path(path), config.load())[0]
+
+
+def ingest_all(conn, root: Path | None = None) -> dict:
+    cfg = config.load()
+    root = Path(root) if root else paths.transcripts_root()
+    files = events = unclassified = 0
+    for path in sorted(root.glob("*/*.jsonl")):
+        n, u = _ingest(conn, path, cfg)
+        if u < 0:
+            continue
+        files += 1
+        events += n
+        unclassified += u
+    return {"files": files, "events": events, "unclassified": unclassified}

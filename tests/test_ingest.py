@@ -1,0 +1,149 @@
+import gzip
+import json
+import os
+import unittest
+from pathlib import Path
+
+from tests.helpers import TempHome
+from fixtures import generate
+from lossless_memory import db, paths
+from lossless_memory.ingest import claude_code
+
+
+class IngestTest(TempHome):
+    def setUp(self):
+        super().setUp()
+        self.root = Path(self.claude_dir)
+        self.corpus = generate.write_corpus(self.root)
+        self.conn = db.connect()
+        self.addCleanup(self.conn.close)
+
+    def ingest_all(self):
+        return claude_code.ingest_all(self.conn)
+
+    def events(self, name):
+        sid = self.corpus[name]["session_id"]
+        return self.conn.execute(
+            "SELECT * FROM events WHERE session_id=? ORDER BY seq", (sid,)).fetchall()
+
+    def append(self, name, *rows):
+        with open(self.corpus[name]["path"], "a", encoding="utf-8") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+
+    def test_counts_and_kinds(self):
+        self.ingest_all()
+        evs = self.events("basic")
+        self.assertEqual([(e["kind"], e["speaker"], e["tool"]) for e in evs],
+                         generate.BASIC_EXPECTED)
+        self.assertEqual([e["seq"] for e in evs], list(range(1, len(evs) + 1)))
+        s = self.conn.execute("SELECT * FROM sessions WHERE id=?",
+                              (self.corpus["basic"]["session_id"],)).fetchone()
+        self.assertEqual(s["event_count"], len(evs))
+        self.assertEqual(s["cwd"], generate.SHOP_CWD)
+        self.assertEqual(s["project"], self.corpus["basic"]["project"])
+        self.assertEqual(s["started_at"], evs[0]["ts"])
+        self.assertEqual(s["ended_at"], evs[-1]["ts"])
+        self.assertEqual(evs[3]["text"], json.dumps({"file_path": "app/router.py"}))
+        self.assertEqual(evs[-1]["text"], "ok")
+
+    def test_tool_result_is_not_user(self):
+        self.ingest_all()
+        rows = self.conn.execute(
+            "SELECT speaker FROM events WHERE kind='tool_result'").fetchall()
+        self.assertTrue(rows)
+        self.assertTrue(all(r["speaker"] != "user" for r in rows))
+
+    def test_meta_user_row_is_not_user(self):
+        self.ingest_all()
+        e = self.conn.execute("SELECT * FROM events WHERE text LIKE 'Caveat:%'").fetchone()
+        self.assertEqual((e["kind"], e["speaker"]), ("user_text", "tool"))
+
+    def test_skips_unknown_types(self):
+        res = self.ingest_all()
+        self.assertEqual(res["unclassified"], 1)
+        self.assertEqual(res["files"], len(self.corpus))
+        self.assertGreater(res["events"], 0)
+
+    def test_idempotent(self):
+        self.ingest_all()
+        before = self.conn.execute("SELECT count(*) FROM events").fetchone()[0]
+        res = self.ingest_all()
+        self.assertEqual(res["events"], 0)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM events").fetchone()[0], before)
+
+    def test_resume_appends(self):
+        self.ingest_all()
+        sid = self.corpus["resumed"]["session_id"]
+        before = self.events("resumed")
+        s0 = self.conn.execute("SELECT ended_at FROM sessions WHERE id=?", (sid,)).fetchone()
+        self.append("resumed",
+                    generate.row("user", "One more thing.", uuid="r-1", sessionId=sid,
+                                 timestamp="2026-02-01T00:00:00.000Z"),
+                    generate.row("assistant", [{"type": "text", "text": "Sure."}], uuid="r-2",
+                                 sessionId=sid, timestamp="2026-02-01T00:00:10.000Z"))
+        self.assertEqual(claude_code.ingest_file(self.conn, self.corpus["resumed"]["path"]), 2)
+        after = self.events("resumed")
+        self.assertEqual([e["seq"] for e in after[-2:]],
+                         [before[-1]["seq"] + 1, before[-1]["seq"] + 2])
+        s1 = self.conn.execute("SELECT ended_at, event_count FROM sessions WHERE id=?",
+                               (sid,)).fetchone()
+        self.assertGreater(s1["ended_at"], s0["ended_at"])
+        self.assertEqual(s1["ended_at"], "2026-02-01T00:00:10.000Z")
+        self.assertEqual(s1["event_count"], len(after))
+
+    def test_partial_last_line(self):
+        self.ingest_all()
+        path = self.corpus["resumed"]["path"]
+        sid = self.corpus["resumed"]["session_id"]
+        size = os.path.getsize(path)
+        line = json.dumps(generate.row("user", "Half written.", uuid="p-1", sessionId=sid,
+                                       timestamp="2026-02-02T00:00:00.000Z")) + "\n"
+        half = len(line) // 2
+        with open(path, "ab") as f:
+            f.write(line[:half].encode())
+        self.assertEqual(claude_code.ingest_file(self.conn, path), 0)
+        off = self.conn.execute("SELECT byte_offset FROM ingest_state WHERE source_path=?",
+                                (str(path),)).fetchone()[0]
+        self.assertEqual(off, size)
+        with open(path, "ab") as f:
+            f.write(line[half:].encode())
+        self.assertEqual(claude_code.ingest_file(self.conn, path), 1)
+        self.assertEqual(self.events("resumed")[-1]["text"], "Half written.")
+
+    def test_bulk_flag_and_fts(self):
+        self.ingest_all()
+        e = self.conn.execute(
+            "SELECT * FROM events WHERE kind='tool_result' AND text LIKE ?",
+            (f"%{generate.BULK_PHRASE}%",)).fetchone()
+        self.assertGreater(len(e["text"]), 5 * 1000 * 1000)
+        self.assertEqual(e["bulk"], 1)
+        q = "SELECT rowid FROM {} WHERE {} MATCH ?"
+        phrase = '"zephyrquartz"'
+        self.assertEqual(self.conn.execute(q.format("events_fts", "events_fts"), (phrase,)).fetchall(), [])
+        hit = self.conn.execute(q.format("events_fts_all", "events_fts_all"), (phrase,)).fetchall()
+        self.assertEqual([r[0] for r in hit], [e["id"]])
+        normal = self.conn.execute(q.format("events_fts", "events_fts"), ('"health"',)).fetchall()
+        self.assertTrue(normal)
+
+    def test_dreamer_folder_skipped(self):
+        slug = paths.project_slug(str(paths.dreamer_cwd()))
+        d = self.root / "projects" / slug
+        d.mkdir(parents=True)
+        sid = "9999dddd-0000-4000-8000-000000000009"
+        (d / f"{sid}.jsonl").write_text(
+            json.dumps(generate.row("user", "dream", sessionId=sid)) + "\n")
+        self.ingest_all()
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone())
+
+    def test_archive_copy(self):
+        self.ingest_all()
+        c = self.corpus["basic"]
+        gz = paths.archive_dir() / c["project"] / f"{c['session_id']}.jsonl.gz"
+        self.assertTrue(gz.exists())
+        with gzip.open(gz, "rb") as f:
+            self.assertEqual(f.read(), Path(c["path"]).read_bytes())
+
+
+if __name__ == "__main__":
+    unittest.main()
