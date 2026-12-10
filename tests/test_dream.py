@@ -103,6 +103,35 @@ class DreamTest(TempHome):
         prompt = dream.build_prompt(self.conn, pending)
         self.assertEqual(len(re.findall(r"^session s:\w{8} ", prompt, re.M)), 20)
 
+    def assert_backs_off_after_failure(self):
+        self.assertEqual(dream.run(now=NOW), 2)
+        self.assertFalse(dream.is_due(self.conn, NOW + timedelta(hours=1)))
+        self.assertEqual(dream.run(now=NOW + timedelta(hours=1)), 1)
+        self.assertTrue(dream.is_due(self.conn, NOW + timedelta(hours=25)))
+
+    def test_backoff_after_failed_run(self):
+        self.add_sessions(5)
+        self.configure()
+        self.setenv("FAKE_DREAMER_EXIT", "1")
+        self.assert_backs_off_after_failure()
+
+    def test_backoff_after_missing_command(self):
+        self.add_sessions(5)
+        self.configure(dreamer_cmd=["definitely-not-a-binary"])
+        self.assert_backs_off_after_failure()
+
+    def test_count_trigger_works_after_success(self):
+        self.add_sessions(5)
+        self.configure()
+        self.setenv("FAKE_DREAMER_EXIT", "1")
+        self.assertEqual(dream.run(now=NOW), 2)
+        os.environ["FAKE_DREAMER_EXIT"] = "0"
+        self.assertEqual(dream.run(force=True, now=NOW + timedelta(hours=1)), 0)
+        self.add_session(6, ended="2026-12-09T01:00:00Z")
+        self.add_session(7, ended="2026-12-09T02:00:00Z")
+        self.add_session(8, ended="2026-12-09T03:00:00Z")
+        self.assertTrue(dream.is_due(self.conn, NOW + timedelta(hours=2)))
+
     # run
     def test_run_advances_marker(self):
         self.add_sessions(3)

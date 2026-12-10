@@ -39,9 +39,10 @@ def is_due(conn, now: datetime) -> bool:
     pending = pending_sessions(conn, cfg["dream_max_sessions"])
     if not pending:
         return False
-    if len(pending) >= cfg["dream_min_sessions"]:
-        return True
     last = db.get_meta(conn, "last_dream_at")
+    failed = db.get_meta(conn, "last_dream_status", "ok") != "ok"
+    if len(pending) >= cfg["dream_min_sessions"] and not failed:
+        return True
     if not last:
         return True
     try:
