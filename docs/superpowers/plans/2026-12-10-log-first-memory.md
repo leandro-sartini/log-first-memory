@@ -1,24 +1,24 @@
-# lossless-memory Implementation Plan
+# log-first-memory Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A Claude Code plugin that keeps every session verbatim in a local SQLite log the agent can query, plus a small pinned cache and behaviour rules derived from recorded use.
 
-**Architecture:** One Python package (`src/lossless_memory`) behind a single CLI, `recall`, exposed through the plugin's `bin/`. Deterministic code owns ingest, search, the access log, promotion, eviction and rendering. A background headless agent (the dreamer) does only the judgment work and writes through validated `dream-write` commands. Two hooks connect it to sessions.
+**Architecture:** One Python package (`src/log_first_memory`) behind a single CLI, `recall`, exposed through the plugin's `bin/`. Deterministic code owns ingest, search, the access log, promotion, eviction and rendering. A background headless agent (the dreamer) does only the judgment work and writes through validated `dream-write` commands. Two hooks connect it to sessions.
 
 **Tech Stack:** Python 3.10+ standard library only (`sqlite3` with FTS5, `argparse`, `json`, `subprocess`, `unittest`). No third-party packages.
 
-**Spec:** `docs/superpowers/specs/2026-12-10-lossless-memory-design.md` (read it first; this plan does not repeat its reasoning).
+**Spec:** `docs/superpowers/specs/2026-12-10-log-first-memory-design.md` (read it first; this plan does not repeat its reasoning).
 
 ## Global Constraints
 
 - Runtime imports come from the standard library only. Tests use `unittest`; run with `python3 -m unittest discover -s tests -v`.
-- Data directory: `LOSSLESS_MEMORY_HOME`, default `~/.lossless-memory/`, mode 700. Database `memory.db`, mode 600. Pinned file `hot.md`. Config `config.json`.
+- Data directory: `LOG_FIRST_MEMORY_HOME`, default `~/.log-first-memory/`, mode 700. Database `memory.db`, mode 600. Pinned file `hot.md`. Config `config.json`.
 - Transcripts root: `$CLAUDE_CONFIG_DIR/projects` if set, else `~/.claude/projects`.
 - Agent-facing commands (`search`, `sql`, `read`, `describe`) never write to `sessions` or `events`, and never create or change the text or status of a `cache` row. The only things a lookup writes are an `access_log` row and, for `read`, the hit counters (`hits`, `last_hit_at`) of pinned entries whose source it covers. Everything else is written only by `ingest`, `dream`, `dream-write`, `rules`, `render`, `init`.
 - `events` rows are never updated or deleted by any code path.
 - Pointer format everywhere: `s:<first 8 chars of session id>#<seq>`.
-- Every test uses a temp `LOSSLESS_MEMORY_HOME` and synthetic transcripts from `fixtures/generate.py`. No real transcript, username, employer name or machine path may appear in the repo.
+- Every test uses a temp `LOG_FIRST_MEMORY_HOME` and synthetic transcripts from `fixtures/generate.py`. No real transcript, username, employer name or machine path may appear in the repo.
 - Hooks must never fail a session: any exception is caught, exit code is 0, and nothing but the intended text goes to stdout.
 - Config defaults (exact values): `bulk_chars 4000`, `promote_reads 3`, `promote_sessions 2`, `promote_window_days 30`, `evict_active_days 45`, `retire_rule_active_days 90`, `budget_lines 150`, `budget_rules 40`, `render_max_chars 9000`, `line_max_chars 200`, `sql_max_rows 200`, `sql_max_chars 20000`, `read_max_events 60`, `dream_min_sessions 3`, `dream_min_hours 24`, `dream_max_sessions 20`, `dreamer_enabled true`, `archive_transcripts true`, `dreamer_cmd ["claude","-p","--model","haiku","--no-session-persistence","--allowedTools","Bash(recall *)"]`.
 - Commits are local. Nothing is pushed and no GitHub repo is created by this plan; that is a separate step the owner triggers.
@@ -39,11 +39,11 @@
 
 ```
 bin/recall                         executable shim: adds ../src to sys.path, calls cli.main()
-.claude-plugin/plugin.json         {"name":"lossless-memory", version, description, author}
+.claude-plugin/plugin.json         {"name":"log-first-memory", version, description, author}
 .claude-plugin/marketplace.json    single-plugin marketplace, source "./"
 hooks/hooks.json                   SessionStart + SessionEnd -> recall hook ...
-skills/lossless-memory/SKILL.md    when and how the agent looks things up
-src/lossless_memory/
+skills/log-first-memory/SKILL.md    when and how the agent looks things up
+src/log_first_memory/
   paths.py        data dir, file paths, project slug
   config.py       DEFAULTS + load()
   db.py           connect(), schema, meta key/value
@@ -70,7 +70,7 @@ README.md  LICENSE (MIT)  pyproject.toml  docs/how-it-works.md
 ### Task 1: Scaffold, paths, config, database
 
 **Files:**
-- Create: `pyproject.toml`, `LICENSE`, `.gitignore`, `src/lossless_memory/{__init__,paths,config,db,refs}.py`, `tests/{__init__,helpers,test_db,test_refs}.py`
+- Create: `pyproject.toml`, `LICENSE`, `.gitignore`, `src/log_first_memory/{__init__,paths,config,db,refs}.py`, `tests/{__init__,helpers,test_db,test_refs}.py`
 
 **Interfaces (produces):**
 - `paths.home() -> Path` (creates dir, chmod 700), `paths.db_path()`, `paths.hot_path()`, `paths.config_path()`, `paths.archive_dir()`, `paths.dreamer_cwd()`, `paths.transcripts_root() -> Path`, `paths.project_slug(cwd: str) -> str` (every non-alphanumeric character becomes `-`).
@@ -79,7 +79,7 @@ README.md  LICENSE (MIT)  pyproject.toml  docs/how-it-works.md
 - `db.get_meta(conn, key, default=None) -> str | None`, `db.set_meta(conn, key, value)`.
 - `db.FTS5_AVAILABLE() -> bool`.
 - `refs.format_ref(session_id: str, seq: int) -> str`, `refs.parse_ref(ref: str) -> tuple[str, int]` (prefix, seq; raises `ValueError` on bad form), `refs.resolve_session(conn, prefix: str) -> str` (raises `LookupError("no session matches …")` or `LookupError("ambiguous: N sessions match …")`).
-- `tests/helpers.py`: `class TempHome(unittest.TestCase)` whose `setUp` points `LOSSLESS_MEMORY_HOME` and `CLAUDE_CONFIG_DIR` at temp dirs and clears `CLAUDE_CODE_SESSION_ID` and `LOSSLESS_MEMORY_DREAMER`.
+- `tests/helpers.py`: `class TempHome(unittest.TestCase)` whose `setUp` points `LOG_FIRST_MEMORY_HOME` and `CLAUDE_CONFIG_DIR` at temp dirs and clears `CLAUDE_CODE_SESSION_ID` and `LOG_FIRST_MEMORY_DREAMER`.
 
 Schema (exact table and column names; add indexes as needed):
 
@@ -115,7 +115,7 @@ meta(key TEXT PRIMARY KEY, value TEXT)
   - `test_ref_roundtrip`: `parse_ref(format_ref("4f2a9c1e-aaaa", 118)) == ("4f2a9c1e", 118)`; `parse_ref("nope")` raises `ValueError`.
   - `test_resolve_session_ambiguous`: two sessions sharing a prefix raise `LookupError` containing `"ambiguous"`.
 - [ ] **Step 2:** Run `python3 -m unittest discover -s tests -v`. Expected: import errors.
-- [ ] **Step 3:** Implement the five modules to the interfaces above. `pyproject.toml`: name `lossless-memory`, version `0.1.0`, `requires-python = ">=3.10"`, `[project.scripts] recall = "lossless_memory.cli:main"`, src layout, no dependencies.
+- [ ] **Step 3:** Implement the five modules to the interfaces above. `pyproject.toml`: name `log-first-memory`, version `0.1.0`, `requires-python = ">=3.10"`, `[project.scripts] recall = "log_first_memory.cli:main"`, src layout, no dependencies.
 - [ ] **Step 4:** Run the tests. Expected: all pass.
 - [ ] **Step 5:** `git init -b main`, then commit: `feat: scaffold, schema and data directory`.
 
@@ -124,7 +124,7 @@ meta(key TEXT PRIMARY KEY, value TEXT)
 ### Task 2: Synthetic transcripts and ingest
 
 **Files:**
-- Create: `fixtures/generate.py`, `src/lossless_memory/ingest/{__init__,claude_code}.py`, `tests/test_ingest.py`
+- Create: `fixtures/generate.py`, `src/log_first_memory/ingest/{__init__,claude_code}.py`, `tests/test_ingest.py`
 
 **Interfaces:**
 - Consumes: `db.connect`, `paths.*`, `config.load`.
@@ -170,13 +170,13 @@ Classification rules:
 ### Task 3: Access log and the read tools (`describe`, `read`, `sql`)
 
 **Files:**
-- Create: `src/lossless_memory/{access,query,cli}.py`, `bin/recall`, `tests/{test_query,test_cli}.py`
+- Create: `src/log_first_memory/{access,query,cli}.py`, `bin/recall`, `tests/{test_query,test_cli}.py`
 
 **Interfaces:**
 - Consumes: Task 1 and 2 interfaces.
 - Produces:
   - `access.caller_session() -> str` (`CLAUDE_CODE_SESSION_ID` or `""`).
-  - `access.log(tool: str, query: str, hit_session_id: str | None = None, seq_from: int | None = None, seq_to: int | None = None, used: int = 0) -> None`. Opens its own read-write connection. Does nothing when `LOSSLESS_MEMORY_DREAMER=1`. Swallows database errors (a lookup must not fail because logging failed).
+  - `access.log(tool: str, query: str, hit_session_id: str | None = None, seq_from: int | None = None, seq_to: int | None = None, used: int = 0) -> None`. Opens its own read-write connection. Does nothing when `LOG_FIRST_MEMORY_DREAMER=1`. Swallows database errors (a lookup must not fail because logging failed).
   - `query.describe() -> str`, `query.read_window(session: str, seq_from: int, seq_to: int) -> str`, `query.run_sql(statement: str) -> str`.
   - `cli.main(argv: list[str] | None = None) -> int` with subcommands `describe`, `read <session> <from>-<to>`, `sql "<statement>"`, `ingest [--path FILE]`. Errors print one line to stderr and return 2.
   - `bin/recall`: `#!/usr/bin/env python3`, inserts `<repo>/src` into `sys.path`, `sys.exit(main())`; mode 755.
@@ -193,7 +193,7 @@ Behaviour:
   - `test_sql_select`: `SELECT count(*) FROM events` returns the fixture's count.
   - `test_sql_rejects_writes`: each of `DELETE FROM events`, `UPDATE cache SET text='x'`, `INSERT INTO meta VALUES('a','b')`, `DROP TABLE events`, `ATTACH DATABASE '/tmp/x' AS x`, `PRAGMA journal_mode=DELETE`, `SELECT 1; DELETE FROM events` returns an error string and the row count of `events` is unchanged.
   - `test_sql_caps`: `SELECT * FROM events` over the bulk fixture stays under 20,000 characters and ends with the truncation notice. (Review Focus 5)
-  - `test_dreamer_lookups_not_logged`: with `LOSSLESS_MEMORY_DREAMER=1`, a `read` adds no `access_log` row.
+  - `test_dreamer_lookups_not_logged`: with `LOG_FIRST_MEMORY_DREAMER=1`, a `read` adds no `access_log` row.
   - `test_cli_bad_session`: `main(["read","zzzz","1-5"])` returns 2 and prints `no session matches`.
   - `test_bin_shim`: `subprocess.run([repo/"bin/recall","describe"])` exits 0 with the temp home.
 - [ ] **Step 2:** Run; expected failures.
@@ -208,8 +208,8 @@ Behaviour:
 ### Task 4: Search
 
 **Files:**
-- Create: `src/lossless_memory/search.py`, `tests/test_search.py`
-- Modify: `src/lossless_memory/cli.py` (add `search`)
+- Create: `src/log_first_memory/search.py`, `tests/test_search.py`
+- Modify: `src/log_first_memory/cli.py` (add `search`)
 
 **Interfaces:**
 - Produces:
@@ -245,8 +245,8 @@ Behaviour:
 ### Task 5: Hot cache (promotion, hits, eviction, budget, render)
 
 **Files:**
-- Create: `src/lossless_memory/cache.py`, `tests/test_cache.py`
-- Modify: `src/lossless_memory/query.py` (`read_window` calls `cache.record_read_hits`), `cli.py` (add `render`)
+- Create: `src/log_first_memory/cache.py`, `tests/test_cache.py`
+- Modify: `src/log_first_memory/query.py` (`read_window` calls `cache.record_read_hits`), `cli.py` (add `render`)
 
 **Interfaces:**
 - Produces:
@@ -268,7 +268,7 @@ Behaviour:
 - `active_days_since`: number of distinct calendar days after `ts` that have at least one non-dreamer session start.
 - `evict_stale`: active facts with `active_days_since(last_hit_at) >= evict_active_days` become `evicted`.
 - `supersede`: inserts the `supersessions` row after validating both refs and that the new event is later than the old; any active fact with a source ref equal to `old_ref` becomes `replaced`.
-- `render`: header line `# lossless-memory: pinned (verify details with recall read <pointer>)`, then `## Rules` (active and `needs-rewording` rules, global then project), then `## Facts` ordered by `last_hit_at` descending; each line `- <text> [<first ref>]`. If the result exceeds `render_max_chars`, drop facts from the end until it fits and append `(+N more facts: recall sql "SELECT text FROM cache WHERE status='active'")`. `project=None` renders everything; `write_hot` writes that to `hot.md`.
+- `render`: header line `# log-first-memory: pinned (verify details with recall read <pointer>)`, then `## Rules` (active and `needs-rewording` rules, global then project), then `## Facts` ordered by `last_hit_at` descending; each line `- <text> [<first ref>]`. If the result exceeds `render_max_chars`, drop facts from the end until it fits and append `(+N more facts: recall sql "SELECT text FROM cache WHERE status='active'")`. `project=None` renders everything; `write_hot` writes that to `hot.md`.
 
 - [ ] **Step 1: Write failing tests:**
   - `test_candidate_needs_three_reads_two_sessions`: 3 reads from 1 caller gives none; 2 reads from 2 callers gives none; 3 reads from 2 callers gives one candidate with the merged range.
@@ -292,7 +292,7 @@ Behaviour:
 ### Task 6: Rules and the dreamer's write commands
 
 **Files:**
-- Create: `src/lossless_memory/{rules,dreamwrite}.py`, `tests/{test_rules,test_dreamwrite}.py`
+- Create: `src/log_first_memory/{rules,dreamwrite}.py`, `tests/{test_rules,test_dreamwrite}.py`
 - Modify: `cli.py` (add `rules …`, `dream-write …`)
 
 **Interfaces:**
@@ -315,10 +315,10 @@ State machine for `propose`:
   - `rejected`, `retired`: unchanged (evidence stored, never resurfaces).
   - `active`: if the ref's event `ts` is later than `approved_at`, becomes `needs-rewording`.
   - `needs-rewording`: unchanged.
-- `approve`: allowed from `proposed` and `needs-rewording`; refused with `RuleError` when `LOSSLESS_MEMORY_DREAMER=1`; refused when active plus needs-rewording rules already number `budget_rules`, with a message naming the three rules with the oldest `last_hit_at`; sets `approved_at`, `last_hit_at`, calls `cache.write_hot`.
+- `approve`: allowed from `proposed` and `needs-rewording`; refused with `RuleError` when `LOG_FIRST_MEMORY_DREAMER=1`; refused when active plus needs-rewording rules already number `budget_rules`, with a message naming the three rules with the oldest `last_hit_at`; sets `approved_at`, `last_hit_at`, calls `cache.write_hot`.
 - `edit`: changes text only, any status. `reject`: from `candidate`, `proposed`. `retire`: from `active`, `needs-rewording`.
 - `retire_suggest`: an `active` rule with `active_days_since(last_hit_at) >= retire_rule_active_days` gets `meta` key `retire_suggest:<id>`; `recall rules list` shows it under "Suggested for retirement".
-- Every `dream-write` subcommand exits 2 with `dream-write is only available to the dreamer` unless `LOSSLESS_MEMORY_DREAMER=1`. `dreamwrite.summary` requires an existing non-dreamer session and non-empty text of at most 600 characters. `dreamwrite.fact` requires that at least one ref falls inside a current `cache.candidates` cluster, else `ValueError("no promotion candidate covers these refs")`; this is what keeps promotion decisions deterministic.
+- Every `dream-write` subcommand exits 2 with `dream-write is only available to the dreamer` unless `LOG_FIRST_MEMORY_DREAMER=1`. `dreamwrite.summary` requires an existing non-dreamer session and non-empty text of at most 600 characters. `dreamwrite.fact` requires that at least one ref falls inside a current `cache.candidates` cluster, else `ValueError("no promotion candidate covers these refs")`; this is what keeps promotion decisions deterministic.
 
 - [ ] **Step 1: Write failing tests:**
   - `test_evidence_must_be_user`: a ref to a `tool_result` or assistant event raises `RuleError`.
@@ -345,7 +345,7 @@ State machine for `propose`:
 ### Task 7: Dreamer runner
 
 **Files:**
-- Create: `src/lossless_memory/dream.py`, `src/lossless_memory/dreamer_prompt.md`, `tests/test_dream.py`, `tests/fake_dreamer.py`
+- Create: `src/log_first_memory/dream.py`, `src/log_first_memory/dreamer_prompt.md`, `tests/test_dream.py`, `tests/fake_dreamer.py`
 - Modify: `cli.py` (add `dream [--force] [--backfill N]`)
 
 **Interfaces:**
@@ -359,7 +359,7 @@ State machine for `propose`:
 
 Behaviour:
 - `is_due`: `dreamer_enabled` and (`len(pending_sessions) >= dream_min_sessions` or (`pending_sessions` non-empty and hours since `last_dream_at` `>= dream_min_hours`)).
-- `run`: exit 1 if not due and not forced. Take an exclusive lock on `home()/dream.lock` with `fcntl.flock(LOCK_EX | LOCK_NB)`; if held, exit 1. Run `cache.evict_stale` first (deterministic). Build the prompt, then `subprocess.run(config["dreamer_cmd"] + [prompt], cwd=paths.dreamer_cwd(), env={**os.environ, "LOSSLESS_MEMORY_DREAMER": "1", "PATH": <repo bin dir prepended>}, timeout=900, capture_output=True)`. On exit code 0 advance `dreamed_through` to the newest handled session's `ended_at`; otherwise leave it and store the last 500 characters of stderr in `last_dream_status`. A missing executable (`FileNotFoundError`) is exit 2 with status `dreamer command not found`. `backfill=N` replaces the session list with the newest N sessions lacking a summary and does not move `dreamed_through`.
+- `run`: exit 1 if not due and not forced. Take an exclusive lock on `home()/dream.lock` with `fcntl.flock(LOCK_EX | LOCK_NB)`; if held, exit 1. Run `cache.evict_stale` first (deterministic). Build the prompt, then `subprocess.run(config["dreamer_cmd"] + [prompt], cwd=paths.dreamer_cwd(), env={**os.environ, "LOG_FIRST_MEMORY_DREAMER": "1", "PATH": <repo bin dir prepended>}, timeout=900, capture_output=True)`. On exit code 0 advance `dreamed_through` to the newest handled session's `ended_at`; otherwise leave it and store the last 500 characters of stderr in `last_dream_status`. A missing executable (`FileNotFoundError`) is exit 2 with status `dreamer command not found`. `backfill=N` replaces the session list with the newest N sessions lacking a summary and does not move `dreamed_through`.
 - `spawn_detached`: `subprocess.Popen([sys.executable, <bin/recall>, "dream"], start_new_session=True, stdin/stdout/stderr=DEVNULL)`.
 - `build_prompt` fills `dreamer_prompt.md` with: the session ids to process and their event counts; current promotion candidates as pointers; every `cache` row with `kind="rule"` in any status as `id | status | text`; active facts as `id | text | refs`. The prompt file states the five jobs from the spec in order, the exact `recall dream-write` command for each, that evidence for rules must be user messages, that it must attach to an existing rule with `--matches` whenever one fits, and that it must stop after the listed sessions.
 - `tests/fake_dreamer.py` is a script that ignores its prompt argument and executes a fixed list of `recall dream-write` commands read from the `FAKE_DREAMER_SCRIPT` env var (a JSON file), exiting with `FAKE_DREAMER_EXIT` (default 0). Tests set `dreamer_cmd` to `[sys.executable, "tests/fake_dreamer.py"]`.
@@ -371,7 +371,7 @@ Behaviour:
   - `test_failure_keeps_marker`: `FAKE_DREAMER_EXIT=1` leaves `dreamed_through` unchanged and returns 2.
   - `test_missing_command`: `dreamer_cmd=["definitely-not-a-binary"]` returns 2 with the stated status and no exception.
   - `test_lock`: with the lock held by the test, `run(force=True)` returns 1.
-  - `test_env_guard_passed`: the fake dreamer records its environment; `LOSSLESS_MEMORY_DREAMER == "1"`.
+  - `test_env_guard_passed`: the fake dreamer records its environment; `LOG_FIRST_MEMORY_DREAMER == "1"`.
   - `test_evict_runs_even_if_dreamer_fails`.
   - `test_backfill_does_not_move_marker`.
   - `test_prompt_contents`: contains each pending session's pointer prefix, every rule id including a rejected one, and each `dream-write` subcommand name.
@@ -385,7 +385,7 @@ Behaviour:
 ### Task 8: Stats
 
 **Files:**
-- Create: `src/lossless_memory/stats.py`, `tests/test_stats.py`
+- Create: `src/log_first_memory/stats.py`, `tests/test_stats.py`
 - Modify: `cli.py` (add `stats [--weeks N]`)
 
 **Interfaces:**
@@ -404,7 +404,7 @@ Behaviour:
 ### Task 9: Hooks, init, doctor, skill, plugin packaging
 
 **Files:**
-- Create: `src/lossless_memory/{hooks,doctor}.py`, `hooks/hooks.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `skills/lossless-memory/SKILL.md`, `tests/{test_hooks,test_doctor}.py`
+- Create: `src/log_first_memory/{hooks,doctor}.py`, `hooks/hooks.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `skills/log-first-memory/SKILL.md`, `tests/{test_hooks,test_doctor}.py`
 - Modify: `cli.py` (add `hook session-start|session-end`, `init`, `doctor`)
 
 **Interfaces:**
@@ -413,8 +413,8 @@ Behaviour:
 
 Behaviour:
 - Hook payload fields used: `session_id`, `transcript_path`, `cwd`, `source` (start), `reason` (end).
-- Both hooks return immediately (empty output) when `LOSSLESS_MEMORY_DREAMER=1`.
-- `session_start`: if the database does not exist, output `lossless-memory is installed but not initialised. Run: recall init`. Otherwise run `ingest_all` limited to files whose mtime changed (catch-up, must stay under 2 seconds on the synthetic corpus), call `dream.spawn_detached()` if `dream.is_due`, and return `cache.render(conn, project=project_slug(cwd))` followed, when `rules.pending_count > 0`, by `N rule proposal(s) are waiting for the user's decision. Tell the user, and show them with: recall rules`. Output never exceeds 9,900 characters.
+- Both hooks return immediately (empty output) when `LOG_FIRST_MEMORY_DREAMER=1`.
+- `session_start`: if the database does not exist, output `log-first-memory is installed but not initialised. Run: recall init`. Otherwise run `ingest_all` limited to files whose mtime changed (catch-up, must stay under 2 seconds on the synthetic corpus), call `dream.spawn_detached()` if `dream.is_due`, and return `cache.render(conn, project=project_slug(cwd))` followed, when `rules.pending_count > 0`, by `N rule proposal(s) are waiting for the user's decision. Tell the user, and show them with: recall rules`. Output never exceeds 9,900 characters.
 - `session_end`: `ingest_file` for `transcript_path` if it exists, then `dream.spawn_detached()` if due.
 - `hooks/hooks.json`:
 
@@ -427,10 +427,10 @@ Behaviour:
 }
 ```
 
-- `.claude-plugin/plugin.json`: `name "lossless-memory"`, `version "0.1.0"`, a one-sentence `description`, `author.name`. `.claude-plugin/marketplace.json`: `name "lossless-memory"`, `owner.name`, `plugins: [{"name":"lossless-memory","source":"./"}]`.
+- `.claude-plugin/plugin.json`: `name "log-first-memory"`, `version "0.1.0"`, a one-sentence `description`, `author.name`. `.claude-plugin/marketplace.json`: `name "log-first-memory"`, `owner.name`, `plugins: [{"name":"log-first-memory","source":"./"}]`.
 - `doctor.check` items: Python `>= 3.10`; FTS5 available; data dir mode 700 and database mode 600; transcripts root exists and how many transcripts it holds; database initialised with counts; `unclassified` rows seen at last ingest; whether `claude` is on PATH (warning only, "the dreamer will not run"); `cleanupPeriodDays` note that transcripts older than the harness's retention are gone unless archived. Exit non-zero only if Python or FTS5 fails.
-- `init`: fails with `This Python's SQLite has no FTS5 support; lossless-memory needs it. Try a python.org or Homebrew Python.` when FTS5 is missing. Otherwise creates the database, sets `installed_at` and `dreamed_through` to now, runs `ingest_all` with a progress line every 50 files, writes `hot.md`, prints totals.
-- `SKILL.md` frontmatter: `name: lossless-memory`, `description:` one sentence starting "Use when" and naming the triggers (the user refers to earlier work, a past decision, "like last time", a previous error; or before asking the user something they may already have answered). Body, under 80 lines: the pinned block is a cache and each line's pointer is the proof; the lookup order (`recall search`, then `recall read` on the best pointer; `recall sql` for questions about dates, counts or sequences; `recall describe` once before writing SQL); prefer the newest statement and heed `superseded by`; user statements outrank the agent's past claims; quote the pointer when relying on a recalled fact; never run `recall rules approve` or `reject` unless the user has just said to in their own words; never write to the data directory by hand.
+- `init`: fails with `This Python's SQLite has no FTS5 support; log-first-memory needs it. Try a python.org or Homebrew Python.` when FTS5 is missing. Otherwise creates the database, sets `installed_at` and `dreamed_through` to now, runs `ingest_all` with a progress line every 50 files, writes `hot.md`, prints totals.
+- `SKILL.md` frontmatter: `name: log-first-memory`, `description:` one sentence starting "Use when" and naming the triggers (the user refers to earlier work, a past decision, "like last time", a previous error; or before asking the user something they may already have answered). Body, under 80 lines: the pinned block is a cache and each line's pointer is the proof; the lookup order (`recall search`, then `recall read` on the best pointer; `recall sql` for questions about dates, counts or sequences; `recall describe` once before writing SQL); prefer the newest statement and heed `superseded by`; user statements outrank the agent's past claims; quote the pointer when relying on a recalled fact; never run `recall rules approve` or `reject` unless the user has just said to in their own words; never write to the data directory by hand.
 
 - [ ] **Step 1: Write failing tests:**
   - `test_start_uninitialised_message`.
@@ -450,7 +450,7 @@ Behaviour:
 - [ ] **Step 4:** Run the whole suite; all pass.
 - [ ] **Step 5:** Commit: `feat: hooks, init, doctor, skill and plugin manifests`.
 
-**Checkpoint (real run, needs the owner's go-ahead because it installs a plugin):** in a scratch profile (`CLAUDE_CONFIG_DIR` and `LOSSLESS_MEMORY_HOME` pointed at temp dirs, the synthetic corpus copied in), run `claude --plugin-dir <repo>`; confirm the pinned block appears at start, ask a question whose answer is only in the synthetic log and confirm the agent finds it with `recall`, exit, and confirm the new session was ingested. Then run `recall dream --force` once and confirm a summary row appears and no dreamer transcript was ingested. Record what happened in `docs/how-it-works.md`.
+**Checkpoint (real run, needs the owner's go-ahead because it installs a plugin):** in a scratch profile (`CLAUDE_CONFIG_DIR` and `LOG_FIRST_MEMORY_HOME` pointed at temp dirs, the synthetic corpus copied in), run `claude --plugin-dir <repo>`; confirm the pinned block appears at start, ask a question whose answer is only in the synthetic log and confirm the agent finds it with `recall`, exit, and confirm the new session was ingested. Then run `recall dream --force` once and confirm a summary row appears and no dreamer transcript was ingested. Record what happened in `docs/how-it-works.md`.
 
 ---
 
@@ -461,9 +461,9 @@ Behaviour:
 
 **Interfaces:** none.
 
-README sections, in order: one-sentence pitch; the three-tier diagram (text version from the spec); install (`/plugin marketplace add leandro-sartini/lossless-memory`, `/plugin install lossless-memory@lossless-memory`, `recall init`); what happens next (five short lines: ingest, search, pin, propose, measure); the commands; how rules are learned and why they need approval; privacy (the database is a local copy of your transcripts, including anything a tool printed; mode 600; nothing leaves the machine except the dreamer's model calls through your own Claude Code login; how to disable the dreamer; how to delete everything); configuration table with the defaults; credit to the essay with its URL, stating which parts come from it (raw log, SQL and full-text retrieval, the three-tier proposal) and which are this project's additions (use-sized cache, rule proposals, supersession marks), and that the additions have not been benchmarked; limitations (Claude Code only, undocumented transcript format, `read` is a coarse use signal); MIT.
+README sections, in order: one-sentence pitch; the three-tier diagram (text version from the spec); install (`/plugin marketplace add leandro-sartini/log-first-memory`, `/plugin install log-first-memory@log-first-memory`, `recall init`); what happens next (five short lines: ingest, search, pin, propose, measure); the commands; how rules are learned and why they need approval; privacy (the database is a local copy of your transcripts, including anything a tool printed; mode 600; nothing leaves the machine except the dreamer's model calls through your own Claude Code login; how to disable the dreamer; how to delete everything); configuration table with the defaults; credit to the essay with its URL, stating which parts come from it (raw log, SQL and full-text retrieval, the three-tier proposal) and which are this project's additions (use-sized cache, rule proposals, supersession marks), and that the additions have not been benchmarked; limitations (Claude Code only, undocumented transcript format, `read` is a coarse use signal); MIT.
 
-- [ ] **Step 1: Write failing test** `test_repo_hygiene.py`: walk every tracked file (`git ls-files`) and fail if any contains a home-directory path of the form `/Users/<name>/` or `/home/<name>/` other than the placeholder `ana`, an email address other than `noreply@` forms, or any term listed in the environment variable `LOSSLESS_MEMORY_FORBIDDEN` (comma-separated, case-insensitive; the owner sets it locally). The private terms themselves must never be written into a tracked file, since that would publish them; when the variable is unset the test prints a skip notice for that one check. Also assert no file under `fixtures/` or `tests/` exceeds 200 KB and that no `*.jsonl`, `*.db` or `*.gz` file is tracked.
+- [ ] **Step 1: Write failing test** `test_repo_hygiene.py`: walk every tracked file (`git ls-files`) and fail if any contains a home-directory path of the form `/Users/<name>/` or `/home/<name>/` other than the placeholder `ana`, an email address other than `noreply@` forms, or any term listed in the environment variable `LOG_FIRST_MEMORY_FORBIDDEN` (comma-separated, case-insensitive; the owner sets it locally). The private terms themselves must never be written into a tracked file, since that would publish them; when the variable is unset the test prints a skip notice for that one check. Also assert no file under `fixtures/` or `tests/` exceeds 200 KB and that no `*.jsonl`, `*.db` or `*.gz` file is tracked.
 - [ ] **Step 2:** Run; fix anything it finds.
 - [ ] **Step 3:** Write `README.md` and `docs/how-it-works.md` (the life of a question, the life of a cached fact, the rule loop, the stats and how to read them, the checkpoint results from Task 9).
 - [ ] **Step 4:** Run the whole suite, then `python3 -m compileall -q src` and `bin/recall doctor` against a fresh temp home. Expected: all pass, doctor healthy.

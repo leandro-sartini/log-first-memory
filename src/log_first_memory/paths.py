@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def home() -> Path:
-    p = Path(os.environ.get("LOSSLESS_MEMORY_HOME") or Path.home() / ".lossless-memory")
+    p = Path(os.environ.get("LOG_FIRST_MEMORY_HOME") or Path.home() / ".log-first-memory")
     p.mkdir(parents=True, exist_ok=True)
     os.chmod(p, 0o700)
     return p

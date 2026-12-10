@@ -6,8 +6,8 @@ from pathlib import Path
 
 from tests.helpers import TempHome
 from fixtures import generate
-from lossless_memory import db, paths
-from lossless_memory.ingest import claude_code
+from log_first_memory import db, paths
+from log_first_memory.ingest import claude_code
 
 
 class IngestTest(TempHome):

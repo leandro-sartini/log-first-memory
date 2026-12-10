@@ -6,8 +6,8 @@ from pathlib import Path
 
 from tests.helpers import TempHome
 from fixtures import generate
-from lossless_memory import cli, db, paths
-from lossless_memory.ingest import claude_code
+from log_first_memory import cli, db, paths
+from log_first_memory.ingest import claude_code
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -38,7 +38,7 @@ class CliTest(TempHome):
             with self.subTest(argv=argv):
                 code, out, err = run_cli(*argv)
                 self.assertEqual((code, out), (2, ""))
-                self.assertEqual(err, "lossless-memory is not initialised. Run: recall init\n")
+                self.assertEqual(err, "log-first-memory is not initialised. Run: recall init\n")
         self.assertFalse(paths.db_path().exists())
 
     def test_sql_error_exit(self):

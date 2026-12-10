@@ -5,7 +5,7 @@ import threading
 import unittest
 
 from tests.helpers import TempHome
-from lossless_memory import config, db, paths
+from log_first_memory import config, db, paths
 
 TABLES = ["sessions", "events", "ingest_state", "events_fts", "events_fts_all",
           "summaries", "access_log", "supersessions", "cache", "cache_touch", "meta"]

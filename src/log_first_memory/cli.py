@@ -6,7 +6,7 @@ import sys
 from . import db, paths, query
 from .ingest import claude_code
 
-NOT_INITIALISED = "lossless-memory is not initialised. Run: recall init"
+NOT_INITIALISED = "log-first-memory is not initialised. Run: recall init"
 
 
 def _cmd_describe(args) -> str:

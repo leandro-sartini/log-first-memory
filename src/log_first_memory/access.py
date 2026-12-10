@@ -11,7 +11,7 @@ def caller_session() -> str:
 
 def log(tool: str, query: str, hit_session_id: str | None = None,
         seq_from: int | None = None, seq_to: int | None = None, used: int = 0) -> None:
-    if os.environ.get("LOSSLESS_MEMORY_DREAMER") == "1":
+    if os.environ.get("LOG_FIRST_MEMORY_DREAMER") == "1":
         return
     try:
         conn = db.connect()

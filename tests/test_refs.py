@@ -1,7 +1,7 @@
 import unittest
 
 from tests.helpers import TempHome
-from lossless_memory import db, refs
+from log_first_memory import db, refs
 
 
 class RefsTest(TempHome):

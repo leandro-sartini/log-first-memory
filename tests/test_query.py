@@ -6,8 +6,8 @@ from pathlib import Path
 
 from tests.helpers import TempHome
 from fixtures import generate
-from lossless_memory import db, query
-from lossless_memory.ingest import claude_code
+from log_first_memory import db, query
+from log_first_memory.ingest import claude_code
 
 
 class QueryTest(TempHome):
@@ -101,7 +101,7 @@ class QueryTest(TempHome):
         self.assertNotIn("truncated", out)
 
     def test_dreamer_lookups_not_logged(self):
-        os.environ["LOSSLESS_MEMORY_DREAMER"] = "1"
+        os.environ["LOG_FIRST_MEMORY_DREAMER"] = "1"
         query.read_window(self.basic[:8], 1, 3)
         query.run_sql("SELECT 1")
         self.assertEqual(self.one("SELECT count(*) FROM access_log")[0][0], 0)

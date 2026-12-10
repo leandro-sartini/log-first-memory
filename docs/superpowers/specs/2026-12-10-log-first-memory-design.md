@@ -1,4 +1,4 @@
-# lossless-memory: design
+# log-first-memory: design
 
 Date: 2026-12-10
 Status: draft, awaiting approval
@@ -9,7 +9,7 @@ Give a coding agent a memory that never throws anything away. Every session is k
 
 **Why.** The essay "The bitter lesson for agent memory" (Arjun Kumar, Hatchery, 2026-12-02, https://hatchery.build/blog/the-bitter-lesson-for-agent-memory) reports that letting an agent query its own raw event log matches or beats specialised memory systems on the major benchmarks at a fraction of the cost, and that the advantage grows with model strength. Its argument: systems that extract facts or summaries at write time must guess future questions and lose information; search over the raw log defers compression until the question is known. The essay proposes a three-tier hierarchy of derived views over an immutable log (hot cache, index, log) and explicitly does not build or evaluate it. This project builds it, and adds the part the essay leaves open: the cache is sized by measured use, and the system learns behaviour rules with human approval.
 
-**Who it is for.** People who use Claude Code daily and have months of session transcripts sitting unused. It is a public repo on the owner's personal GitHub (`leandro-sartini/lossless-memory`), so a stranger must be able to install it with one command and understand it from the README.
+**Who it is for.** People who use Claude Code daily and have months of session transcripts sitting unused. It is a public repo on the owner's personal GitHub (`leandro-sartini/log-first-memory`), so a stranger must be able to install it with one command and understand it from the README.
 
 ## Goals
 
@@ -42,7 +42,7 @@ Give a coding agent a memory that never throws anything away. Every session is k
 
 - Python standard library only at runtime. Tests use `unittest`.
 - Packaged as a Claude Code plugin (skill + hooks) wrapping a CLI named `recall`.
-- All data lives in one directory, default `~/.lossless-memory/` (override with `LOSSLESS_MEMORY_HOME`), created with mode 700; the database file is mode 600.
+- All data lives in one directory, default `~/.log-first-memory/` (override with `LOG_FIRST_MEMORY_HOME`), created with mode 700; the database file is mode 600.
 - All agent-facing tools open the database read-only. Only `ingest` and `dream` write.
 - Built and tested against synthetic transcripts generated in the repo.
 - License: MIT. (Builder's call unless the owner says otherwise.)
@@ -149,15 +149,15 @@ recall init | doctor
 
 ### Plugin packaging
 
-- `skills/lossless-memory/SKILL.md`: teaches the agent when to look things up (before asking the user something they may have said before, when a pinned fact needs detail, when the user says "like last time"), how to go search → read, and to trust a pinned line's pointer over its own recollection.
+- `skills/log-first-memory/SKILL.md`: teaches the agent when to look things up (before asking the user something they may have said before, when a pinned fact needs detail, when the user says "like last time"), how to go search → read, and to trust a pinned line's pointer over its own recollection.
 - Hooks: `SessionStart` prints the hot cache and any pending rule proposals (count plus the one-line instruction to run `recall rules`). `SessionEnd` runs `recall ingest` for that transcript and then starts the dreamer in the background if it is due.
 - Facts from the Claude Code docs (checked 2026-12-10) that shape the hooks:
   - `SessionEnd` hooks get 1.5 seconds by default and at most 60 with a per-hook `timeout`. So SessionEnd only ingests the one transcript it is given. Whether a detached child survives session exit is undocumented, so the dreamer is **also** started (detached) from `SessionStart` when due, where the session is alive. SessionStart additionally runs a catch-up ingest of anything SessionEnd missed.
   - SessionStart stdout is capped at 10,000 characters. `render` therefore caps the pinned output at 9,000 characters and each line at 200, dropping least-recently-hit facts first if the 150 lines would not fit.
-  - Hooks inherit the parent environment, which is what makes `LOSSLESS_MEMORY_DREAMER=1` a reliable recursion guard.
+  - Hooks inherit the parent environment, which is what makes `LOG_FIRST_MEMORY_DREAMER=1` a reliable recursion guard.
   - A plugin's `bin/` directory is put on the Bash tool's PATH, which is how `recall` becomes available.
   - Transcripts are deleted after `cleanupPeriodDays` (default 30), which is why the archive copy defaults to on.
-  - The repo is its own single-plugin marketplace (`.claude-plugin/marketplace.json` with `"source": "./"`), installed with `/plugin marketplace add leandro-sartini/lossless-memory` then `/plugin install lossless-memory@lossless-memory`.
+  - The repo is its own single-plugin marketplace (`.claude-plugin/marketplace.json` with `"source": "./"`), installed with `/plugin marketplace add leandro-sartini/log-first-memory` then `/plugin install log-first-memory@log-first-memory`.
 
 ### Dreamer
 
@@ -165,7 +165,7 @@ A background job that does the work needing judgment. It is a headless agent run
 
 - **When it runs:** after `SessionEnd`, only if at least 3 sessions are un-dreamed or 24 hours have passed since the last run, and never more than one at a time (lock file). `recall dream --force` runs it on demand.
 - **Model:** the default command is `claude -p --model haiku --no-session-persistence --allowedTools "Bash(recall *)"`. It is not run with `--bare`, because bare mode ignores subscription login and requires an API key.
-- **No recursion:** the dreamer process sets `LOSSLESS_MEMORY_DREAMER=1`, and hooks exit immediately when it is set. `--no-session-persistence` means a dreamer run writes no transcript. As a second guard it runs with its working directory set to `<data dir>/dreamer/`, and ingest skips the project folder that corresponds to that path. The `dream-write` commands refuse to run unless the variable is set, so the working agent cannot write to the cache.
+- **No recursion:** the dreamer process sets `LOG_FIRST_MEMORY_DREAMER=1`, and hooks exit immediately when it is set. `--no-session-persistence` means a dreamer run writes no transcript. As a second guard it runs with its working directory set to `<data dir>/dreamer/`, and ingest skips the project folder that corresponds to that path. The `dream-write` commands refuse to run unless the variable is set, so the working agent cannot write to the cache.
 - **Existing history:** `recall init` ingests every transcript already on disk (deterministic, no model cost). The dreamer's marker starts at install time, so old sessions are searchable but get no summaries unless the user opts in with `recall dream --backfill N` (newest N sessions). Promotion counts start from install, since there is no access log before it.
 - **Bounded work:** each run handles only sessions newer than the last dreamed marker, capped at 20 sessions per run.
 - **Jobs, in order:**
@@ -181,7 +181,7 @@ A background job that does the work needing judgment. It is a headless agent run
 1. **Detect.** A correction is a user-authored message that redirects the agent's behaviour ("don't…", "I told you…", "always…", a redo request). The dreamer finds candidates among `speaker = user` events only.
 2. **Threshold.** The same correction in at least 2 different sessions becomes a proposal. A single explicit "from now on, always/never X" statement also qualifies.
 3. **Propose.** A `cache` row with `kind = rule`, `status = proposed`, the rule text in one imperative sentence, and pointers to each correction.
-4. **Approve.** The SessionStart hook reports pending proposals. The user runs `recall rules` (or asks the agent to show them) and approves, edits or rejects each. Approval is a CLI action recorded with a timestamp. The agent may display proposals but the skill instructs it never to approve on its own initiative, and `approve` refuses to run when `LOSSLESS_MEMORY_DREAMER=1`.
+4. **Approve.** The SessionStart hook reports pending proposals. The user runs `recall rules` (or asks the agent to show them) and approves, edits or rejects each. Approval is a CLI action recorded with a timestamp. The agent may display proposals but the skill instructs it never to approve on its own initiative, and `approve` refuses to run when `LOG_FIRST_MEMORY_DREAMER=1`.
 5. **Remember rejections.** Rejected proposals stay in the table so the same rule is not proposed again.
 6. **Check.** Job 5 above.
 
@@ -211,8 +211,8 @@ A background job that does the work needing judgment. It is a headless agent run
 README.md  LICENSE  pyproject.toml
 .claude-plugin/plugin.json
 hooks/hooks.json  hooks/session_start.py  hooks/session_end.py
-skills/lossless-memory/SKILL.md
-src/lossless_memory/   cli.py  db.py  ingest/claude_code.py  search.py  cache.py  dream.py  stats.py
+skills/log-first-memory/SKILL.md
+src/log_first_memory/   cli.py  db.py  ingest/claude_code.py  search.py  cache.py  dream.py  stats.py
 tests/  fixtures/generate.py
 docs/   design (this file), how-it-works.md with the diagram
 ```
