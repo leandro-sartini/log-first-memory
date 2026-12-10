@@ -11,7 +11,9 @@ deny() {
     exit 0
 }
 
-if printf '%s' "$input" | grep -Eq 'recall[\\"'"'"']*[[:space:]]+rules[[:space:]]+(approve|edit|reject|retire)'; then
+# The command name may be a literal recall or a shell variable holding its path.
+sep='(\\[tn]|[[:space:]]|["'"'"'\\])+'
+if printf '%s' "$input" | grep -Eq "(recall|\\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?)${sep}rules${sep}(approve|edit|reject|retire)"; then
     deny
 fi
 if printf '%s' "$input" | grep -Fq 'memory.db' &&

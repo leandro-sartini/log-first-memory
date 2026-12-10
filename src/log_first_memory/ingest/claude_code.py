@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import sqlite3
+import tempfile
 from pathlib import Path
 
 from .. import config, db, paths
@@ -79,18 +80,41 @@ def classify(row: dict) -> list[dict]:
     return out
 
 
-def _archive(path: Path, project: str, session: str):
-    dest = paths.archive_dir() / project / f"{session}.jsonl.gz"
-    for d in (dest.parent.parent, dest.parent):
-        d.mkdir(exist_ok=True)
-        os.chmod(d, 0o700)
-    tmp = dest.with_name(dest.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with open(path, "rb") as src, os.fdopen(fd, "wb") as raw, \
-            gzip.GzipFile(fileobj=raw, mode="wb", filename="", compresslevel=6) as out:
-        shutil.copyfileobj(src, out)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, dest)
+def _archive_path(project: str, session: str) -> Path:
+    return paths.archive_dir() / project / f"{session}.jsonl.gz"
+
+
+def _archive(path: Path, project: str, session: str) -> bool:
+    """Write a compressed copy of the transcript. Never raises: the log rows are already
+    committed, and a failed copy is retried on the next ingest of this file."""
+    dest = _archive_path(project, session)
+    tmp = None
+    try:
+        for d in (dest.parent.parent, dest.parent):
+            d.mkdir(exist_ok=True)
+            os.chmod(d, 0o700)
+        # A unique temp name per process: two ingests of one file must not share it.
+        fd, tmp = tempfile.mkstemp(prefix=dest.name + ".", suffix=".tmp", dir=dest.parent)
+        with open(path, "rb") as src, os.fdopen(fd, "wb") as raw, \
+                gzip.GzipFile(fileobj=raw, mode="wb", filename="", compresslevel=6) as out:
+            shutil.copyfileobj(src, out)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, dest)
+        return True
+    except OSError:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        return False
+
+
+def _archive_stale(path: Path, project: str, session: str) -> bool:
+    try:
+        return _archive_path(project, session).stat().st_mtime < path.stat().st_mtime
+    except OSError:
+        return True
 
 
 def _ingest(conn, path: Path, cfg: dict) -> tuple[int, int]:
@@ -106,10 +130,11 @@ def _ingest(conn, path: Path, cfg: dict) -> tuple[int, int]:
         conn.execute("BEGIN IMMEDIATE")
         with conn:
             done = _ingest_locked(conn, f, path, project, session, cfg)
+    if cfg["archive_transcripts"] and (done is not None
+                                       or _archive_stale(path, project, session)):
+        _archive(path, project, session)
     if done is None:  # nothing new since the last run
         return 0, 0
-    if cfg["archive_transcripts"]:
-        _archive(path, project, session)
     return done
 
 
