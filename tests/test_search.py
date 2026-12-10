@@ -93,8 +93,21 @@ class SearchTest(TempHome):
 
     def test_hostile_input(self):
         for text in ["don't", "s:4f2a", "foo-bar", '"unbalanced', "AND", "NEAR(", "*",
-                     '""', ""]:
+                     '""', "", "a\x00b", "\x00", "a\x07b\x1f"]:
             self.assertIsInstance(search.search(text), list, text)
+
+    def test_summary_prints_once_under_first_hit(self):
+        sid = self.corpus["basic"]["session_id"]
+        conn = db.connect()
+        with conn:
+            conn.execute("INSERT INTO summaries VALUES(?,?,?)",
+                         (sid, "Added a health endpoint.", "2026-02-01T00:00:00Z"))
+        conn.close()
+        hits = [h for h in search.search("add") if h.session_id == sid]
+        self.assertGreater(len(hits), 1)
+        lines = search.format_hits(hits).split("\n")
+        self.assertEqual(lines.count("    summary: Added a health endpoint."), 1)
+        self.assertEqual(lines[1], "    summary: Added a health endpoint.")
 
     def test_logs_access(self):
         search.search("health")

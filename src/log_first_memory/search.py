@@ -1,5 +1,7 @@
 """Ranked full-text search over the event log."""
 import os
+import sqlite3
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -25,7 +27,9 @@ class Hit:
 
 
 def to_match(text: str) -> str:
-    tokens = [t for t in text.replace('"', "").split() if t]
+    cleaned = "".join(" " if unicodedata.category(c) == "Cc" else c
+                      for c in text.replace('"', ""))
+    tokens = cleaned.split()
     return " ".join(f'"{t}"' for t in tokens)
 
 
@@ -52,6 +56,13 @@ def _default_project(conn) -> str:
 
 
 def _query(conn, match, project, include_bulk, speaker, since) -> list[Hit]:
+    try:
+        return _run_query(conn, match, project, include_bulk, speaker, since)
+    except sqlite3.OperationalError:  # a MATCH expression SQLite rejects means no hits
+        return []
+
+
+def _run_query(conn, match, project, include_bulk, speaker, since) -> list[Hit]:
     fts = "events_fts_all" if include_bulk else "events_fts"
     sql = (f"SELECT e.session_id, e.seq, e.ts, e.speaker, e.kind, s.project, "
            f"snippet({fts}, 0, '', '', '…', 32) AS snip, bm25({fts}) AS rank, "
