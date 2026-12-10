@@ -63,9 +63,9 @@ def connect(readonly: bool = False) -> sqlite3.Connection:
         return conn
     old_umask = os.umask(0o077)  # database and its -wal/-shm sidecars stay owner-only
     try:
-        conn = sqlite3.connect(path, timeout=5)
+        conn = sqlite3.connect(path, timeout=10)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA busy_timeout=10000")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
     finally:

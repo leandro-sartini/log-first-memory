@@ -35,7 +35,9 @@ def init() -> int:
         conn.close()
     print(f"initialised: {sessions} sessions, {events} events "
           f"({result['events']} new from {result['files']} files, "
-          f"{result['unclassified']} unclassified rows)")
+          f"{result['unclassified']} unclassified rows"
+          + (f", {result['failed']} files failed; run recall init again" if result["failed"]
+             else "") + ")")
     return 0
 
 

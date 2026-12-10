@@ -46,8 +46,9 @@ def _cmd_ingest(args) -> str:
         if args.path:
             return f"ingested {claude_code.ingest_file(conn, args.path)} events"
         r = claude_code.ingest_all(conn)
+        failed = f", {r['failed']} files failed and will be retried" if r["failed"] else ""
         return (f"ingested {r['events']} events from {r['files']} files "
-                f"({r['unclassified']} unclassified rows)")
+                f"({r['unclassified']} unclassified rows{failed})")
     finally:
         conn.close()
 

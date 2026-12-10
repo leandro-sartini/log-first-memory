@@ -1,6 +1,10 @@
 import gzip
 import json
 import os
+import sqlite3
+import subprocess
+import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -153,9 +157,6 @@ class IngestTest(TempHome):
         self.assertEqual(os.stat(paths.archive_dir()).st_mode & 0o777, 0o700)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class IngestSkipsUnreadableTest(TempHome):
     def test_unreadable_and_vanished_files_are_skipped(self):
@@ -174,3 +175,89 @@ class IngestSkipsUnreadableTest(TempHome):
             "SELECT count(*) FROM events WHERE session_id=?",
             (corpus["resumed"]["session_id"],)).fetchone()[0], 0)
         self.assertGreater(res["events"], 0)
+
+
+CHILD = """
+import sys, time
+from log_first_memory import db
+from log_first_memory.ingest import claude_code
+conn = db.connect()
+for _ in range(80):
+    claude_code.ingest_file(conn, sys.argv[1])
+    time.sleep(0.002)
+conn.close()
+"""
+
+
+class ConcurrentIngestTest(TempHome):
+    def test_two_processes_on_a_growing_file_lose_nothing(self):
+        proj = Path(self.claude_dir) / "projects" / "-Users-ana-projects-shop-api"
+        proj.mkdir(parents=True)
+        sid = "7777eeee-0000-4000-8000-00000000000a"
+        path = proj / f"{sid}.jsonl"
+        total = 150
+        path.write_text("")
+        db.connect().close()
+        env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
+        env["LOG_FIRST_MEMORY_TRANSCRIPTS"] = str(Path(self.claude_dir) / "projects")
+        (Path(self.home) / "config.json").write_text('{"archive_transcripts": false}')
+        procs = [subprocess.Popen([sys.executable, "-c", CHILD, str(path)], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                 for _ in range(2)]
+        for i in range(total):
+            r = generate.row("user", f"message number {i}", uuid=f"u-{i:04d}", sessionId=sid)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(r) + "\n")
+            if i % 5 == 0:
+                time.sleep(0.005)
+        for p in procs:
+            _, err = p.communicate(timeout=120)
+            self.assertEqual(p.returncode, 0, err.decode())
+        conn = db.connect()
+        self.addCleanup(conn.close)
+        claude_code.ingest_file(conn, path)
+        rows = conn.execute("SELECT seq, uuid FROM events WHERE session_id=? ORDER BY seq",
+                            (sid,)).fetchall()
+        self.assertEqual([r["seq"] for r in rows], list(range(1, total + 1)))
+        self.assertEqual(sorted(r["uuid"] for r in rows), [f"u-{i:04d}" for i in range(total)])
+
+
+class IngestAllSurvivesDatabaseErrorTest(TempHome):
+    def test_a_failing_file_is_counted_and_the_rest_ingested(self):
+        corpus = generate.write_corpus(Path(self.claude_dir))
+        conn = db.connect()
+        self.addCleanup(conn.close)
+        real = claude_code._ingest
+        bad = str(corpus["resumed"]["path"])
+
+        def flaky(c, path, cfg):
+            if str(path) == bad:
+                raise sqlite3.IntegrityError("simulated seq collision")
+            return real(c, path, cfg)
+
+        claude_code._ingest = flaky
+        self.addCleanup(setattr, claude_code, "_ingest", real)
+        res = claude_code.ingest_all(conn)
+        self.assertEqual(res["failed"], 1)
+        self.assertGreater(res["events"], 0)
+
+    def test_seq_collision_rolls_back_the_file_and_keeps_its_offset(self):
+        corpus = generate.write_corpus(Path(self.claude_dir))
+        path = Path(corpus["resumed"]["path"])
+        sid = corpus["resumed"]["session_id"]
+        conn = db.connect()
+        self.addCleanup(conn.close)
+        with conn:  # a foreign writer takes seq 2 right after seq 1 is written
+            conn.execute("CREATE TRIGGER squat AFTER INSERT ON events WHEN NEW.seq = 1 BEGIN "
+                         "INSERT INTO events(session_id, seq, uuid, block) "
+                         "VALUES(NEW.session_id, 2, 'squatter', 0); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            claude_code.ingest_file(conn, path)
+        self.assertIsNone(conn.execute("SELECT 1 FROM ingest_state WHERE source_path=?",
+                                       (str(path),)).fetchone())
+        self.assertEqual(conn.execute("SELECT count(*) FROM events WHERE session_id=?",
+                                      (sid,)).fetchone()[0], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

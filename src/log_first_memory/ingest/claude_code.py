@@ -3,6 +3,7 @@ import gzip
 import json
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 
 from .. import config, db, paths
@@ -98,69 +99,81 @@ def _ingest(conn, path: Path, cfg: dict) -> tuple[int, int]:
     if project == paths.project_slug(str(paths.dreamer_cwd())):
         return 0, -1
     session = path.stem
-    st = os.stat(path)
+    # One write transaction covers the position, the sequence numbers and the inserts,
+    # so two processes on the same file take turns instead of colliding.
+    with open(path, "rb") as f:
+        conn.execute("BEGIN IMMEDIATE")
+        with conn:
+            done = _ingest_locked(conn, f, path, project, session, cfg)
+    if done is None:  # nothing new since the last run
+        return 0, 0
+    if cfg["archive_transcripts"]:
+        _archive(path, project, session)
+    return done
+
+
+def _ingest_locked(conn, f, path: Path, project: str, session: str, cfg: dict):
+    """(new events, unclassified rows), or None when the file has nothing new."""
+    new_events = unclassified = 0
+    cwd = None
+    st = os.fstat(f.fileno())
     state = conn.execute("SELECT byte_offset FROM ingest_state WHERE source_path=?",
                          (str(path),)).fetchone()
     offset = state[0] if state else 0
     if offset > st.st_size:  # truncated or replaced: start over, uuids dedupe
         offset = 0
     if state and offset == st.st_size:
-        return 0, 0
-
-    new_events = unclassified = 0
-    cwd = None
-    with open(path, "rb") as f, conn:
-        f.seek(offset)
-        seq = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id=?",
-                           (session,)).fetchone()[0]
-        for line in f:
-            if not line.endswith(b"\n"):
-                break  # partial last line: leave it for the next run
-            offset += len(line)
-            try:
-                row = json.loads(line)
-            except ValueError:
+        return None
+    f.seek(offset)
+    seq = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id=?",
+                       (session,)).fetchone()[0]
+    for line in f:
+        if not line.endswith(b"\n"):
+            break  # partial last line: leave it for the next run
+        offset += len(line)
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        if row.get("type") not in CONVERSATION + SKIPPED:
+            unclassified += 1
+            continue
+        cwd = cwd or row.get("cwd")
+        for ev in classify(row):
+            bulk = int(ev["kind"] in ("tool_result", "thinking")
+                       or len(ev["text"]) > cfg["bulk_chars"])
+            cur = conn.execute(
+                "INSERT INTO events(session_id, seq, ts, uuid, block, kind, "
+                "speaker, tool, text, bulk, sidechain) VALUES(?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(uuid, block) DO NOTHING",
+                (session, seq + 1, row.get("timestamp"), row.get("uuid"), ev["block"],
+                 ev["kind"], ev["speaker"], ev["tool"], ev["text"], bulk,
+                 int(bool(row.get("isSidechain")))))
+            if cur.rowcount == 0:
                 continue
-            if not isinstance(row, dict):
-                continue
-            if row.get("type") not in CONVERSATION + SKIPPED:
-                unclassified += 1
-                continue
-            cwd = cwd or row.get("cwd")
-            for ev in classify(row):
-                bulk = int(ev["kind"] in ("tool_result", "thinking")
-                           or len(ev["text"]) > cfg["bulk_chars"])
-                cur = conn.execute(
-                    "INSERT OR IGNORE INTO events(session_id, seq, ts, uuid, block, kind, "
-                    "speaker, tool, text, bulk, sidechain) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                    (session, seq + 1, row.get("timestamp"), row.get("uuid"), ev["block"],
-                     ev["kind"], ev["speaker"], ev["tool"], ev["text"], bulk,
-                     int(bool(row.get("isSidechain")))))
-                if cur.rowcount == 0:
-                    continue
-                seq += 1
-                new_events += 1
-                if not bulk:
-                    conn.execute("INSERT INTO events_fts(rowid, text) VALUES (?, ?)",
-                                 (cur.lastrowid, ev["text"]))
-                conn.execute("INSERT INTO events_fts_all(rowid, text) VALUES (?, ?)",
+            seq += 1
+            new_events += 1
+            if not bulk:
+                conn.execute("INSERT INTO events_fts(rowid, text) VALUES (?, ?)",
                              (cur.lastrowid, ev["text"]))
-        if new_events:
-            conn.execute(
-                "INSERT OR IGNORE INTO sessions(id, project, cwd, source_path) VALUES(?,?,?,?)",
-                (session, project, cwd, str(path)))
-            conn.execute(
-                "UPDATE sessions SET cwd=COALESCE(cwd, ?), "
-                "started_at=(SELECT MIN(ts) FROM events WHERE session_id=?), "
-                "ended_at=(SELECT MAX(ts) FROM events WHERE session_id=?), "
-                "event_count=(SELECT COUNT(*) FROM events WHERE session_id=?) WHERE id=?",
-                (cwd, session, session, session, session))
+            conn.execute("INSERT INTO events_fts_all(rowid, text) VALUES (?, ?)",
+                         (cur.lastrowid, ev["text"]))
+    if new_events:
         conn.execute(
-            "INSERT INTO ingest_state(source_path, byte_offset, mtime) VALUES(?,?,?) "
-            "ON CONFLICT(source_path) DO UPDATE SET byte_offset=excluded.byte_offset, "
-            "mtime=excluded.mtime", (str(path), offset, st.st_mtime))
-    if cfg["archive_transcripts"]:
-        _archive(path, project, session)
+            "INSERT OR IGNORE INTO sessions(id, project, cwd, source_path) VALUES(?,?,?,?)",
+            (session, project, cwd, str(path)))
+        conn.execute(
+            "UPDATE sessions SET cwd=COALESCE(cwd, ?), "
+            "started_at=(SELECT MIN(ts) FROM events WHERE session_id=?), "
+            "ended_at=(SELECT MAX(ts) FROM events WHERE session_id=?), "
+            "event_count=(SELECT COUNT(*) FROM events WHERE session_id=?) WHERE id=?",
+            (cwd, session, session, session, session))
+    conn.execute(
+        "INSERT INTO ingest_state(source_path, byte_offset, mtime) VALUES(?,?,?) "
+        "ON CONFLICT(source_path) DO UPDATE SET byte_offset=excluded.byte_offset, "
+        "mtime=excluded.mtime", (str(path), offset, st.st_mtime))
     return new_events, unclassified
 
 
@@ -184,13 +197,16 @@ def ingest_all(conn, root: Path | None = None, progress=None,
     only_changed skips files whose mtime matches the last ingest."""
     cfg = config.load()
     root = Path(root) if root else paths.transcripts_root()
-    files = events = unclassified = 0
+    files = events = unclassified = failed = 0
     for path in sorted(root.glob("*/*.jsonl")):
         if only_changed and _unchanged(conn, path):
             continue
         try:
             n, u = _ingest(conn, path, cfg)
         except OSError:  # vanished or unreadable: skip it, keep going
+            continue
+        except sqlite3.Error:  # rolled back, offset unchanged: retried on the next run
+            failed += 1
             continue
         if u < 0:
             continue
@@ -202,4 +218,5 @@ def ingest_all(conn, root: Path | None = None, progress=None,
     if unclassified:
         db.set_meta(conn, "unclassified_seen",
                     str(int(db.get_meta(conn, "unclassified_seen", "0")) + unclassified))
-    return {"files": files, "events": events, "unclassified": unclassified}
+    return {"files": files, "events": events, "unclassified": unclassified,
+            "failed": failed}
