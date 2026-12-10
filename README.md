@@ -198,7 +198,7 @@ Approved rules appear in the pinned block. They are checked afterwards: if the s
 Approval is required because a log is not a trustworthy source of instructions. It contains tool output and web pages, and either can contain text written to steer an agent. So:
 
 - Only your own messages count as evidence for a rule. Tool output and Claude's own statements are refused.
-- Nothing becomes a standing instruction until `recall rules approve` is run.
+- Rules need your approval. Facts are pinned without approval, are labelled as notes in the pinned block, and are written by a small model from passages that were read repeatedly, so treat them as hints and check the pointer.
 - The dreamer is refused on every command that changes a rule. It can only propose.
 - The skill tells Claude not to approve or reject on its own. That part is an instruction to the model, not a technical block, so read proposals before approving them.
 - A rejected proposal is kept, so it is not proposed again.

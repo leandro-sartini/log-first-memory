@@ -71,6 +71,17 @@ class DreamWriteTest(TempHome):
         self.assertEqual(self.conn.execute(
             "SELECT count(*) FROM cache WHERE kind='fact'").fetchone()[0], 1)
 
+    def test_fact_refused_when_every_source_is_tool_output_or_bulk(self):
+        self.make_candidate()
+        with self.conn:
+            self.conn.execute("UPDATE events SET kind='tool_result' WHERE seq=3")
+            self.conn.execute("UPDATE events SET bulk=1 WHERE seq=4")
+        with self.assertRaisesRegex(ValueError, "conversational source"):
+            dreamwrite.fact("Deploys go to staging.", ["s:aaaa1111#3", "s:aaaa1111#4"],
+                            "global", now=NOW)
+        self.assertIn("pinned", dreamwrite.fact("Deploys go to staging.",
+                                                ["s:aaaa1111#3", "s:aaaa1111#2"], "global", now=NOW))
+
     def test_touch_and_supersede_and_retire_suggest(self):
         self.make_candidate()
         dreamwrite.fact("Deploys go to staging.", ["s:aaaa1111#3"], "global", now=NOW)

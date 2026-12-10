@@ -37,7 +37,7 @@ L2 is written only by ingest and is never edited or deleted. If L0 and L1 were l
 4. Approve. The next SessionStart tells Claude how many proposals are waiting. You run `recall rules`, then `approve`, `reject` or `edit`. Editing changes the text and leaves the status alone. Approval fails if 40 rules are already active, and tells you which are least recently relevant so you can retire one.
 5. Check. If the same correction recurs after approval, the rule is flagged `needs-rewording` and stays pinned until you edit or retire it. A rule with no relevance for 90 active days is suggested for retirement. Rejected proposals are kept, and new evidence for them never changes their status.
 
-`approve` refuses to run when the dreamer is the caller. The log holds tool output and web text, so nothing in it can become a standing instruction without you.
+`approve` refuses to run when the dreamer is the caller. The log holds tool output and web text, so a rule never takes effect without your approval. Facts are different: they are pinned without approval, the pinned block labels them as recalled notes rather than instructions, a fact must be a declarative statement with at least one conversational source (not only tool output), and it is written by a small model from passages that were read repeatedly, so treat facts as hints.
 
 ## What the dreamer does, and when
 
