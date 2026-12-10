@@ -147,3 +147,22 @@ class IngestTest(TempHome):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IngestSkipsUnreadableTest(TempHome):
+    def test_unreadable_and_vanished_files_are_skipped(self):
+        corpus = generate.write_corpus(Path(self.claude_dir))
+        proj = Path(corpus["basic"]["path"]).parent
+        os.symlink(proj / "gone.jsonl", proj / "0000dead.jsonl")  # dangling
+        locked = Path(corpus["resumed"]["path"])
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o600)
+        conn = db.connect()
+        self.addCleanup(conn.close)
+        res = claude_code.ingest_all(conn)
+        n = conn.execute("SELECT count(DISTINCT session_id) FROM events").fetchone()[0]
+        self.assertGreaterEqual(n, 5)
+        self.assertEqual(conn.execute(
+            "SELECT count(*) FROM events WHERE session_id=?",
+            (corpus["resumed"]["session_id"],)).fetchone()[0], 0)
+        self.assertGreater(res["events"], 0)

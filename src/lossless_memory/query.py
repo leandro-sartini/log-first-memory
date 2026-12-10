@@ -1,0 +1,152 @@
+"""The read-only tools: describe, read and sql."""
+import re
+import sqlite3
+
+from . import access, config, db, refs
+
+ERROR_PREFIX = "error: "
+_SQL_NOTICE_RESERVE = 80
+_ALLOWED_ACTIONS = {
+    sqlite3.SQLITE_SELECT,
+    sqlite3.SQLITE_READ,
+    sqlite3.SQLITE_FUNCTION,
+    getattr(sqlite3, "SQLITE_RECURSIVE", 33),
+}
+
+
+def parse_range(text: str) -> tuple[int, int]:
+    m = re.fullmatch(r"(\d+)-(\d+)", text.strip())
+    if not m or int(m.group(1)) > int(m.group(2)):
+        raise ValueError(f"bad range {text!r}, expected <from>-<to> with from <= to")
+    return int(m.group(1)), int(m.group(2))
+
+
+def _cut(value, limit: int) -> str:
+    s = " ".join(str(value).split())
+    return s if len(s) <= limit else s[:limit] + "…"
+
+
+def describe() -> str:
+    conn = db.connect(readonly=True)
+    try:
+        tables = [r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
+            "ORDER BY name")]
+        virtual = [r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE 'CREATE VIRTUAL%'")]
+        tables = [t for t in tables
+                  if not any(t.startswith(v + "_") for v in virtual)]
+        lines = []
+        for t in tables:
+            cols = [r[1] for r in conn.execute(f'PRAGMA table_info("{t}")')]
+            count = conn.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0]
+            lines.append(f"{t} ({count} rows)")
+            lines.append("  columns: " + ", ".join(cols))
+            sample = conn.execute(f'SELECT * FROM "{t}" LIMIT 1').fetchone()
+            if sample is not None:
+                lines.append("  sample: " + "; ".join(
+                    f"{c}={_cut(v, 80)}" for c, v in zip(cols, tuple(sample))))
+        first, last = conn.execute(
+            "SELECT MIN(started_at), MAX(ended_at) FROM sessions").fetchone()
+        lines.append(f"date range: {first or 'n/a'} .. {last or 'n/a'}")
+        lines.append("pointer format: s:<first 8 chars of session id>#<seq>")
+        return "\n".join(lines)
+    finally:
+        conn.close()
+
+
+def read_window(session: str, seq_from: int, seq_to: int) -> str:
+    cap = config.load()["read_max_events"]
+    conn = db.connect(readonly=True)
+    try:
+        sid = refs.resolve_session(conn, session)
+        rows = conn.execute(
+            "SELECT seq, ts, speaker, kind, tool, text FROM events "
+            "WHERE session_id=? AND seq BETWEEN ? AND ? ORDER BY seq LIMIT ?",
+            (sid, seq_from, seq_to, cap + 1)).fetchall()
+    finally:
+        conn.close()
+    more = len(rows) > cap
+    rows = rows[:cap]
+    out = []
+    for r in rows:
+        tool = f" {r['tool']}" if r["tool"] else ""
+        out.append(f"#{r['seq']} {r['ts']} {r['speaker']}/{r['kind']}{tool}\n{r['text']}")
+    if more:
+        out.append(f"… truncated at {cap} events; continue from {rows[-1]['seq'] + 1}")
+    access.log("read", f"{refs.format_ref(sid, seq_from)}-{seq_to}", sid,
+               rows[0]["seq"] if rows else None, rows[-1]["seq"] if rows else None, 1)
+    return "\n".join(out)
+
+
+def _single_statement(text: str) -> str:
+    s = text.strip()
+    if not s.endswith(";"):
+        s += ";"
+    for i, ch in enumerate(s):
+        if ch == ";" and sqlite3.complete_statement(s[:i + 1]):
+            if s[i + 1:].strip():
+                raise ValueError("only one statement is allowed")
+            return s[:i + 1]
+    raise ValueError("incomplete statement")
+
+
+def _authorizer(action, arg1, arg2, dbname, source):
+    if action in _ALLOWED_ACTIONS:
+        return sqlite3.SQLITE_OK
+    # FTS5 reads the read-only data_version pragma while answering a MATCH.
+    if action == sqlite3.SQLITE_PRAGMA and arg1 == "data_version" and arg2 is None:
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
+def _cell(v) -> str:
+    if v is None:
+        return "NULL"
+    if isinstance(v, bytes):
+        v = repr(v)
+    return str(v).replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+
+
+def _run(statement: str) -> str:
+    cfg = config.load()
+    max_rows, max_chars = cfg["sql_max_rows"], cfg["sql_max_chars"]
+    stmt = _single_statement(statement)
+    conn = db.connect(readonly=True)
+    try:
+        conn.set_authorizer(_authorizer)
+        cur = conn.execute(stmt)
+        header = "\t".join(d[0] for d in cur.description or [])
+        out, size, emitted = [header], len(header), 0
+        budget = max_chars - _SQL_NOTICE_RESERVE
+        pending, cut = 0, False  # rows read but not shown; whether output was cut
+        for row in cur:
+            line = "\t".join(_cell(v) for v in row)
+            if emitted >= max_rows or size + 1 + len(line) > budget:
+                cut = True
+                if emitted == 0 and emitted < max_rows:  # one oversized row: show its start
+                    out.append(line[:max(budget - size - 1, 0)] + "…")
+                    emitted += 1
+                else:
+                    pending = 1
+                pending += sum(1 for _ in cur)
+                break
+            out.append(line)
+            size += 1 + len(line)
+            emitted += 1
+        if cut:
+            out.append(f"… truncated ({pending} more rows)")
+        return "\n".join(out)
+    finally:
+        conn.close()
+
+
+def run_sql(statement: str) -> str:
+    try:
+        result = _run(statement)
+    except (sqlite3.Error, ValueError) as e:
+        if isinstance(e, sqlite3.OperationalError) and "unable to open" in str(e):
+            raise
+        result = f"{ERROR_PREFIX}{e}"
+    access.log("sql", statement)
+    return result

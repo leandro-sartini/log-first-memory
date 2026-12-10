@@ -158,7 +158,10 @@ def ingest_all(conn, root: Path | None = None) -> dict:
     root = Path(root) if root else paths.transcripts_root()
     files = events = unclassified = 0
     for path in sorted(root.glob("*/*.jsonl")):
-        n, u = _ingest(conn, path, cfg)
+        try:
+            n, u = _ingest(conn, path, cfg)
+        except OSError:  # vanished or unreadable: skip it, keep going
+            continue
         if u < 0:
             continue
         files += 1

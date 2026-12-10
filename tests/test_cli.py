@@ -1,0 +1,70 @@
+import contextlib
+import io
+import subprocess
+import sys
+from pathlib import Path
+
+from tests.helpers import TempHome
+from fixtures import generate
+from lossless_memory import cli, db, paths
+from lossless_memory.ingest import claude_code
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def run_cli(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+class CliTest(TempHome):
+    def ingest(self):
+        generate.write_corpus(Path(self.claude_dir))
+        conn = db.connect()
+        claude_code.ingest_all(conn)
+        conn.close()
+
+    def test_cli_bad_session(self):
+        self.ingest()
+        code, out, err = run_cli("read", "zzzz", "1-5")
+        self.assertEqual(code, 2)
+        self.assertIn("no session matches", err)
+        self.assertEqual(out, "")
+
+    def test_not_initialised(self):
+        for argv in (["describe"], ["read", "aaaa", "1-2"], ["sql", "SELECT 1"]):
+            with self.subTest(argv=argv):
+                code, out, err = run_cli(*argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertEqual(err, "lossless-memory is not initialised. Run: recall init\n")
+        self.assertFalse(paths.db_path().exists())
+
+    def test_sql_error_exit(self):
+        self.ingest()
+        code, _, err = run_cli("sql", "DELETE FROM events")
+        self.assertEqual(code, 2)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+
+    def test_bad_range(self):
+        self.ingest()
+        code, _, err = run_cli("read", "aaaa0001", "5-1")
+        self.assertEqual(code, 2)
+        self.assertIn("bad range", err)
+
+    def test_ingest_command(self):
+        generate.write_corpus(Path(self.claude_dir))
+        code, out, _ = run_cli("ingest")
+        self.assertEqual(code, 0)
+        self.assertIn("files", out)
+        code, out, _ = run_cli("describe")
+        self.assertEqual(code, 0)
+
+    def test_bin_shim(self):
+        self.ingest()
+        shim = REPO / "bin" / "recall"
+        self.assertTrue(shim.stat().st_mode & 0o100)
+        p = subprocess.run([str(shim), "describe"], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("pointer format", p.stdout)
