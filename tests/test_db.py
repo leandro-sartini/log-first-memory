@@ -92,6 +92,63 @@ class DbTest(TempHome):
             conn.close()
 
 
+class MigrationRaceTest(TempHome):
+    OLD = ("CREATE TABLE sessions(id TEXT PRIMARY KEY, project TEXT, cwd TEXT, "
+           "started_at TEXT, ended_at TEXT, event_count INTEGER, source_path TEXT, "
+           "is_dreamer INTEGER DEFAULT 0)")
+
+    def test_eight_processes_opening_an_old_database(self):
+        for _ in range(5):
+            os.makedirs(self.home, exist_ok=True)
+            path = paths.db_path()
+            for suffix in ("", "-wal", "-shm"):
+                if os.path.exists(f"{path}{suffix}"):
+                    os.unlink(f"{path}{suffix}")
+            old = sqlite3.connect(path)
+            old.execute("PRAGMA journal_mode=WAL")  # databases from earlier versions are WAL
+            old.execute(self.OLD)
+            old.commit()
+            old.close()
+            errors, barrier = [], threading.Barrier(8)
+
+            def work():
+                try:
+                    barrier.wait()
+                    db.connect().close()
+                except Exception as e:  # noqa: BLE001
+                    errors.append(repr(e))
+
+            threads = [threading.Thread(target=work) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
+            conn = db.connect()
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]
+            conn.close()
+            self.assertEqual(cols.count("agent"), 1)
+
+    def test_duplicate_column_error_is_ignored(self):
+        conn = db.connect()
+        real = conn.execute
+        calls = []
+
+        class Wrap:
+            def __getattr__(self, n):
+                return getattr(conn, n)
+
+            def execute(self, sql, *a):
+                if sql.startswith("PRAGMA table_info"):
+                    calls.append(1)
+                    if len(calls) <= 1:  # the quick check outside the lock sees nothing
+                        return real("SELECT 0, 'id' WHERE 0")
+                return real(sql, *a)
+
+        db._migrate(Wrap())  # the column exists; the ALTER would say "duplicate column"
+        conn.close()
+
+
 class ConfigTest(TempHome):
     def test_defaults_without_file(self):
         self.assertEqual(config.load(), config.DEFAULTS)

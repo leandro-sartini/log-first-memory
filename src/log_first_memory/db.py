@@ -54,13 +54,35 @@ def FTS5_AVAILABLE() -> bool:
         conn.close()
 
 
+# Columns added to `sessions` after the first release: (name, definition).
+_ADDED_COLUMNS = (("agent", "TEXT NOT NULL DEFAULT 'claude-code'"),)
+
+
+def _add_column(conn, name: str, definition: str) -> None:
+    """Add one column. Two processes may open an old database at once, so the check and
+    the ALTER run under the write lock, and a lost race is not an error."""
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]
+            if name not in cols:
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {definition}")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e):
+            raise
+
+
 def _migrate(conn) -> None:
     """Bring a database made by an older version up to date. Only adds; never drops."""
-    cols = [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]
-    if "agent" not in cols:
-        with conn:
-            conn.execute("ALTER TABLE sessions "
-                         "ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude-code'")
+    for name, definition in _ADDED_COLUMNS:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]
+        if name not in cols:
+            _add_column(conn, name, definition)
 
 
 def connect(readonly: bool = False) -> sqlite3.Connection:
