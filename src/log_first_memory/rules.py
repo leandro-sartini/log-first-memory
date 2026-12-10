@@ -47,9 +47,10 @@ def propose(conn, ref: str, text: str | None = None, matches: int | None = None,
     if (text is None) == (matches is None):
         raise RuleError("give either text (new rule) or matches (existing rule id)")
     sid, seq, ts = cache._resolve_ref(conn, ref)
-    speaker = conn.execute("SELECT speaker FROM events WHERE session_id=? AND seq=?",
-                           (sid, seq)).fetchone()[0]
-    if speaker != "user":
+    typed = conn.execute(
+        "SELECT 1 FROM events WHERE session_id=? AND seq=? AND speaker='user' "
+        "AND kind='user_text' AND sidechain=0 AND bulk=0", (sid, seq)).fetchone()
+    if typed is None:
         raise RuleError("evidence must be a user message")
     canonical = refs.format_ref(sid, seq)
     now_s = cache._iso(cache._now(now))

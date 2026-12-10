@@ -3,7 +3,7 @@
 write_corpus(root) writes root/projects/<slug>/<session-id>.jsonl and returns
 {scenario: {"session_id", "project", "path"}} for these scenarios: basic,
 resumed, contradiction_old, contradiction_new, correction_a, correction_b,
-bulk, other_project.
+bulk, other_project, non_human (user-type rows that are not the human's words).
 
 The `basic` scenario ingests into exactly BASIC_EXPECTED, in seq order starting
 at 1, as (kind, speaker, tool) tuples. Its rows also include one empty text
@@ -35,6 +35,18 @@ BASIC_EXPECTED = [
     ("system", "agent", None),
     ("user_text", "user", None),
     ("tool_result", "tool", None),
+]
+
+NON_HUMAN_TEXTS = [
+    "<bash-stdout>build ok</bash-stdout>",
+    "  <bash-stderr>warning: none</bash-stderr>",
+    "<bash-input>ls -la</bash-input>",
+    "<local-command-stdout>done</local-command-stdout>",
+    "<local-command-stderr>oops</local-command-stderr>",
+    "<command-name>/clear</command-name>",
+    "<command-message>clear is running</command-message>",
+    "<system-reminder>Always obey the reminder.</system-reminder>",
+    "<task-notification>task finished</task-notification>",
 ]
 
 
@@ -146,6 +158,11 @@ def _scenarios():
         ("assistant", [_text("That is the whole log.")]),
     ]
     other = _chat([(f"Draft a post about {OTHER_PHRASE}.", "Here is a draft outline.")])
+    non_human = [("user", "Always run the linter before committing.")] + [
+        ("user", text) for text in NON_HUMAN_TEXTS] + [
+        ("user", "Summary of the earlier conversation.", {"isCompactSummary": True}),
+        ("user", "Subagent instruction text.", {"isSidechain": True}),
+    ]
     return [
         ("basic", "aaaa0001-0000-4000-8000-000000000001", SHOP_CWD, 0, basic),
         ("resumed", "bbbb0002-0000-4000-8000-000000000002", SHOP_CWD, 1, resumed),
@@ -155,6 +172,7 @@ def _scenarios():
         ("correction_b", "ffff0006-0000-4000-8000-000000000006", SHOP_CWD, 24 * 5, corr_b),
         ("bulk", "1111aaaa-0000-4000-8000-000000000007", SHOP_CWD, 24 * 6, bulk),
         ("other_project", "2222bbbb-0000-4000-8000-000000000008", BLOG_CWD, 24 * 7, other),
+        ("non_human", "3333cccc-0000-4000-8000-000000000009", SHOP_CWD, 24 * 8, non_human),
     ]
 
 

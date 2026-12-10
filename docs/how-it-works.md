@@ -31,7 +31,7 @@ L2 is written only by ingest and is never edited or deleted. If L0 and L1 were l
 
 ## The rule loop
 
-1. Detect. The dreamer looks for corrections among your messages only, never agent or tool text.
+1. Detect. The dreamer looks for corrections among your messages only, never agent or tool text. Only text you typed counts: compaction summaries, subagent messages, shell output echoed back as a user row and system reminders are stored under another speaker and refused as evidence. Databases built before this rule keep their old classification; re-running `recall init` on a fresh data directory reclassifies.
 2. Match. It is shown every existing rule in every status. For each correction it attaches the evidence to an existing rule or starts a new proposal. Matching is the model's judgment. Everything after that is fixed code.
 3. Threshold. A new rule needs evidence from 2 sessions, or one message marked as a standing instruction ("from now on, always..."). Below that it is stored as a candidate and not shown to you.
 4. Approve. The next SessionStart tells Claude how many proposals are waiting. You run `recall rules`, then `approve`, `reject` or `edit`. Editing changes the text and leaves the status alone. Approval fails if 40 rules are already active, and tells you which are least recently relevant so you can retire one.

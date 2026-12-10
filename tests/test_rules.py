@@ -47,6 +47,39 @@ class RulesTest(TempHome):
             with self.assertRaisesRegex(rules.RuleError, "evidence must be a user message"):
                 rules.propose(self.conn, f"s:{sid[:8]}#{seq}", text="x", now=NOW)
 
+    def non_human_refs(self):
+        sid = self.corpus["non_human"]["session_id"]
+        rows = self.conn.execute("SELECT seq, text FROM events WHERE session_id=? ORDER BY seq",
+                                 (sid,)).fetchall()
+        return sid, rows
+
+    def test_only_human_words_are_evidence(self):
+        sid, rows = self.non_human_refs()
+        self.assertEqual(rows[0]["text"], "Always run the linter before committing.")
+        self.assertEqual(len(rows), 12)
+        rid, status = rules.propose(self.conn, f"s:{sid[:8]}#{rows[0]['seq']}",
+                                    text="Run the linter.", standing=True, now=NOW)
+        self.assertEqual(status, "proposed")
+        for r in rows[1:]:
+            with self.assertRaisesRegex(rules.RuleError, "evidence must be a user message",
+                                        msg=r["text"]):
+                rules.propose(self.conn, f"s:{sid[:8]}#{r['seq']}", text="x", now=NOW)
+            with self.assertRaisesRegex(rules.RuleError, "evidence must be a user message",
+                                        msg=r["text"]):
+                rules.propose(self.conn, f"s:{sid[:8]}#{r['seq']}", matches=rid, now=NOW)
+
+    def test_compact_and_sidechain_rows_stay_searchable_as_agent(self):
+        sid, rows = self.non_human_refs()
+        by_text = {r["text"]: r["seq"] for r in rows}
+        for text in ("Summary of the earlier conversation.", "Subagent instruction text."):
+            e = self.conn.execute("SELECT speaker FROM events WHERE session_id=? AND seq=?",
+                                  (sid, by_text[text])).fetchone()
+            self.assertEqual(e["speaker"], "agent")
+        for text in generate.NON_HUMAN_TEXTS:
+            e = self.conn.execute("SELECT speaker FROM events WHERE session_id=? AND seq=?",
+                                  (sid, by_text[text])).fetchone()
+            self.assertEqual(e["speaker"], "tool", text)
+
     def test_two_sessions_to_proposed(self):
         a = self.find("correction_a", "user", "tabs")
         b = self.find("correction_b", "user", "tabs")

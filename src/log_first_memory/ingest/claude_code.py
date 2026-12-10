@@ -9,6 +9,10 @@ from .. import config, db, paths
 
 CONVERSATION = ("user", "assistant", "system")
 SKIPPED = ("api-request", "file-history-snapshot", "mode")
+# User-type rows whose text is harness output, not something the human typed.
+_NOT_TYPED = ("<bash-stdout>", "<bash-stderr>", "<bash-input>", "<local-command-stdout>",
+              "<local-command-stderr>", "<command-name>", "<command-message>",
+              "<system-reminder>", "<task-notification>")
 
 
 def _flatten(content) -> str:
@@ -46,14 +50,21 @@ def classify(row: dict) -> list[dict]:
         content = [{"type": "text", "text": content}]
     if not isinstance(content, list):
         return []
-    typed_speaker = "tool" if row.get("isMeta") else "user"
+    if row.get("isMeta"):
+        typed_speaker = "tool"
+    elif row.get("isCompactSummary") or row.get("isSidechain"):
+        typed_speaker = "agent"
+    else:
+        typed_speaker = "user"
     for i, b in enumerate(content):
         if not isinstance(b, dict):
             continue
         bt = b.get("type")
         if typ == "user":
             if bt == "text":
-                add(i, "user_text", typed_speaker, b.get("text") or "")
+                text = b.get("text") or ""
+                speaker = "tool" if text.lstrip().startswith(_NOT_TYPED) else typed_speaker
+                add(i, "user_text", speaker, text)
             elif bt == "tool_result":
                 add(i, "tool_result", "tool", _flatten(b.get("content")))
         else:
