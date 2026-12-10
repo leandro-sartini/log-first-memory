@@ -24,7 +24,9 @@ DEFAULTS = {
     "dreamer_enabled": True,
     "archive_transcripts": True,
     "dreamer_cmd": ["claude", "-p", "--model", "haiku", "--no-session-persistence",
-                    "--allowedTools", "Bash(recall *)"],
+                    "--tools", "Bash", "--allowedTools", "Bash(recall *)",
+                    "--disallowedTools", "Agent", "mcp__*", "--permission-mode", "dontAsk",
+                    "--max-turns", "120"],
 }
 
 

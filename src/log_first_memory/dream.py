@@ -12,6 +12,7 @@ TEMPLATE = Path(__file__).with_name("dreamer_prompt.md")
 BIN_DIR = Path(__file__).resolve().parents[2] / "bin"
 TIMEOUT_SECONDS = 900
 OK, SKIPPED, FAILED = 0, 1, 2
+CLAUDE_SESSION_VARS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION")
 
 
 def pending_sessions(conn, limit: int) -> list[str]:
@@ -99,8 +100,12 @@ def _run_dreamer(conn, prompt: str) -> tuple[bool, str]:
     cfg = config.load()
     cwd = paths.dreamer_cwd()
     cwd.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "LOG_FIRST_MEMORY_DREAMER": "1",
-           "PATH": str(BIN_DIR) + os.pathsep + os.environ.get("PATH", "")}
+    # Only the child's environment carries the guard; this process never sets it.
+    env = dict(os.environ)
+    for name in CLAUDE_SESSION_VARS:
+        env.pop(name, None)
+    env["LOG_FIRST_MEMORY_DREAMER"] = "1"
+    env["PATH"] = str(BIN_DIR) + os.pathsep + os.environ.get("PATH", "")
     try:
         done = subprocess.run(cfg["dreamer_cmd"], input=prompt.encode("utf-8"), cwd=cwd,
                               env=env, timeout=TIMEOUT_SECONDS, capture_output=True)

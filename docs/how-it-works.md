@@ -45,7 +45,7 @@ The dreamer is a headless `claude -p` run (default model Haiku) that uses your o
 
 It is checked when a session ends or starts. It runs when at least one session is waiting and either 3 or more are waiting or 24 hours have passed since the last run. It handles at most 20 sessions per run. After a failed run it waits 24 hours before trying again, even if 3 sessions are waiting. A lock file keeps it to one run at a time. `recall dream --force` runs it now. `recall dream --backfill N` summarises the newest N sessions that have no summary. Sessions from before installation are searchable but get no summary unless you backfill.
 
-It cannot recurse. The dreamer process sets `LOG_FIRST_MEMORY_DREAMER=1`, hooks exit immediately when it is set, its own transcripts are never ingested, and its write commands (`dream-write`) refuse to run without it. If the dreamer fails or is disabled, ingest, search and the existing cache keep working. Candidates wait for the next successful run.
+It cannot recurse. The dreamer process sets `LOG_FIRST_MEMORY_DREAMER=1`, hooks exit immediately when it is set, its own transcripts are never ingested, and its write commands (`dream-write`) refuse to run without it. While it is set, `recall` itself only runs `search`, `sql`, `read`, `describe` and `dream-write` (plus the hooks, which do nothing); every other subcommand exits with an error. The launcher sets the variable only in the child's environment, and removes the Claude Code session variables from it so the dreamer's session is not mistaken for a child of yours. If the dreamer fails or is disabled, ingest, search and the existing cache keep working. Candidates wait for the next successful run.
 
 ## Reading `recall stats`
 

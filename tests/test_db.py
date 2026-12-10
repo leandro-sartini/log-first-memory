@@ -96,6 +96,13 @@ class ConfigTest(TempHome):
     def test_defaults_without_file(self):
         self.assertEqual(config.load(), config.DEFAULTS)
 
+    def test_dreamer_command_is_confined(self):
+        self.assertEqual(config.DEFAULTS["dreamer_cmd"], [
+            "claude", "-p", "--model", "haiku", "--no-session-persistence",
+            "--tools", "Bash", "--allowedTools", "Bash(recall *)",
+            "--disallowedTools", "Agent", "mcp__*", "--permission-mode", "dontAsk",
+            "--max-turns", "120"])
+
     def test_config_overlay(self):
         with open(paths.config_path(), "w") as f:
             json.dump({"budget_lines": 10, "junk": 1}, f)

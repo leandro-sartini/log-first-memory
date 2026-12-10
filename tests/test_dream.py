@@ -209,6 +209,23 @@ class DreamTest(TempHome):
         self.assertEqual(dream.run(now=NOW), 0)
         self.assertEqual(Path(out).read_text(encoding="utf-8"), "1")
 
+    def test_child_env_drops_claude_session_vars_and_parent_stays_clean(self):
+        self.add_sessions(3)
+        self.configure()
+        out = os.path.join(self._tmp, "env.json")
+        self.setenv("FAKE_DREAMER_ENVDUMP_OUT", out)
+        for k in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"):
+            self.setenv(k, "x")
+        self.setenv("KEEP_ME", "yes")
+        self.assertEqual(dream.run(now=NOW), 0)
+        child = json.loads(Path(out).read_text(encoding="utf-8"))
+        for k in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"):
+            self.assertNotIn(k, child)
+        self.assertEqual(child["KEEP_ME"], "yes")
+        self.assertEqual(child["LOG_FIRST_MEMORY_DREAMER"], "1")
+        self.assertNotIn("LOG_FIRST_MEMORY_DREAMER", os.environ)
+        self.assertEqual(os.environ["CLAUDECODE"], "x")
+
     def test_prompt_goes_on_stdin_not_argv(self):
         self.add_sessions(3)
         self.configure()

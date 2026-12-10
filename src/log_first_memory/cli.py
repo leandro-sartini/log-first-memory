@@ -233,8 +233,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# The dreamer is an agent running in a shell: it gets the lookups and its own write command.
+DREAMER_COMMANDS = ("search", "sql", "read", "describe", "dream-write", "hook")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if os.environ.get("LOG_FIRST_MEMORY_DREAMER") == "1" and args.command not in DREAMER_COMMANDS:
+        print(f"the dreamer may not run recall {args.command}", file=sys.stderr)
+        return 2
     handler = COMMANDS[args.command][2]
     try:
         out = handler(args)

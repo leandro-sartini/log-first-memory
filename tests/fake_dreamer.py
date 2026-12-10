@@ -3,6 +3,7 @@
 FAKE_DREAMER_SCRIPT: JSON file holding a list of argument lists; each runs as
 `recall <args>`. FAKE_DREAMER_ENV_OUT: file that receives the guard variable.
 FAKE_DREAMER_EXIT: exit code (default 0).
+FAKE_DREAMER_ENVDUMP_OUT: file that receives the whole child environment as JSON.
 FAKE_DREAMER_INPUT_OUT: file that receives {"argv": [...], "stdin": "..."} as JSON.
 """
 import json
@@ -22,6 +23,10 @@ def main() -> int:
     if out:
         with open(out, "w", encoding="utf-8") as f:
             f.write(os.environ.get("LOG_FIRST_MEMORY_DREAMER", ""))
+    dump = os.environ.get("FAKE_DREAMER_ENVDUMP_OUT")
+    if dump:
+        with open(dump, "w", encoding="utf-8") as f:
+            json.dump(dict(os.environ), f)
     script = os.environ.get("FAKE_DREAMER_SCRIPT")
     if script:
         recall = shutil.which("recall")

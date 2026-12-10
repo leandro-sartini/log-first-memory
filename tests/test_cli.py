@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +35,7 @@ class CliTest(TempHome):
         self.assertEqual(out, "")
 
     def test_not_initialised(self):
+        # Hooks fire inside the dreamer's own session and are no-ops there; never fail them.
         for argv in (["describe"], ["read", "aaaa", "1-2"], ["sql", "SELECT 1"]):
             with self.subTest(argv=argv):
                 code, out, err = run_cli(*argv)
@@ -46,6 +48,22 @@ class CliTest(TempHome):
         code, _, err = run_cli("sql", "DELETE FROM events")
         self.assertEqual(code, 2)
         self.assertEqual(len(err.strip().splitlines()), 1)
+
+    def test_dreamer_may_only_run_five_commands(self):
+        self.ingest()
+        os.environ["LOG_FIRST_MEMORY_DREAMER"] = "1"
+        for argv in (["rules"], ["rules", "approve", "1"], ["ingest"], ["dream"], ["render"],
+                     ["stats"], ["init"], ["doctor"]):
+            with self.subTest(argv=argv):
+                code, out, err = run_cli(*argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertEqual(len(err.strip().splitlines()), 1)
+                self.assertIn("dreamer", err)
+        # Hooks fire inside the dreamer's own session and are no-ops there; never fail them.
+        for argv in (["describe"], ["search", "health"], ["sql", "SELECT 1"],
+                     ["read", "aaaa0001", "1-2"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(run_cli(*argv)[0], 0)
 
     def test_bad_range(self):
         self.ingest()

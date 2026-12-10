@@ -26,6 +26,11 @@ class RefsTest(TempHome):
         with self.assertRaisesRegex(LookupError, "no session matches"):
             refs.resolve_session(conn, "zzzz")
 
+    def test_resolve_session_accepts_s_prefix(self):
+        conn = self._conn_with("4f2a9c1e-aaaa", "9b00ffff-bbbb")
+        self.assertEqual(refs.resolve_session(conn, "s:4f2a9c1e"), "4f2a9c1e-aaaa")
+        self.assertEqual(refs.resolve_session(conn, "s:9b00"), "9b00ffff-bbbb")
+
     def test_resolve_session_ambiguous(self):
         conn = self._conn_with("4f2a9c1e-aaaa", "4f2a9c1e-bbbb")
         with self.assertRaises(LookupError) as cm:

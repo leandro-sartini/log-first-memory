@@ -1,9 +1,11 @@
 import os
+from pathlib import Path
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from tests.helpers import TempHome
 from tests.test_cli import run_cli
-from log_first_memory import db, dreamwrite
+from log_first_memory import cache, db, dreamwrite, rules
 
 NOW = datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)
 SID = "aaaa1111-0000-4000-8000-000000000001"
@@ -83,3 +85,32 @@ class DreamWriteTest(TempHome):
         self.assertEqual(self.conn.execute("SELECT status FROM cache").fetchone()[0], "replaced")
         with self.assertRaises(ValueError):
             dreamwrite.retire_suggest(999)
+
+
+    def test_every_prompt_example_runs_with_an_s_prefixed_session(self):
+        prompt = (Path(dreamwrite.__file__).with_name("dreamer_prompt.md")
+                  .read_text(encoding="utf-8"))
+        sess = f"s:{SID[:8]}"
+        with self.conn:  # seq 2 and 5 are typed user messages
+            self.conn.execute("UPDATE events SET kind='user_text', sidechain=0, bulk=0")
+        self.make_candidate()
+        rid, _ = rules.propose(self.conn, f"{sess}#2", text="Use spaces.", standing=True)
+        rules.approve(self.conn, rid)
+        os.environ["LOG_FIRST_MEMORY_DREAMER"] = "1"
+        with mock.patch.object(cache, "_now", side_effect=lambda n: n or NOW):
+            forms = [
+                ("summary", ["summary", sess, "what happened"]),
+                ("fact", ["fact", "Deploys go to staging.", "--ref", f"{sess}#3",
+                          "--scope", "global"]),
+                ("supersede", ["supersede", f"{sess}#3", f"{sess}#8", "changed"]),
+                ("propose-rule", ["propose-rule", f"{sess}#5", "--text", "Be brief.",
+                                  "--scope", "global"]),
+                ("propose-rule", ["propose-rule", f"{sess}#5", "--matches", str(rid)]),
+                ("touch", ["touch", str(rid), sess]),
+                ("retire-suggest", ["retire-suggest", str(rid)]),
+            ]
+            for name, argv in forms:
+                with self.subTest(argv=argv):
+                    self.assertIn(f"recall dream-write {name}", prompt)
+                    code, out, err = run_cli("dream-write", *argv)
+                    self.assertEqual((code, err), (0, ""), out)

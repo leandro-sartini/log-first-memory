@@ -16,6 +16,9 @@ def parse_ref(ref: str) -> tuple[str, int]:
 
 
 def resolve_session(conn, prefix: str) -> str:
+    prefix = prefix.strip()
+    if prefix.startswith("s:"):
+        prefix = prefix[2:]
     rows = conn.execute("SELECT id FROM sessions WHERE substr(id, 1, ?) = ?",
                         (len(prefix), prefix)).fetchall()
     if not rows:
