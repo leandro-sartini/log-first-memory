@@ -22,6 +22,11 @@ def _rule(conn, rule_id: int) -> sqlite3.Row:
     return row
 
 
+def _refuse_dreamer() -> None:
+    if os.environ.get("LOG_FIRST_MEMORY_DREAMER") == "1":
+        raise RuleError("the dreamer cannot change rules")
+
+
 def _set_status(conn, rule_id: int, status: str, **extra) -> None:
     cols = "".join(f", {k}=?" for k in extra)
     with conn:
@@ -78,8 +83,7 @@ def propose(conn, ref: str, text: str | None = None, matches: int | None = None,
 
 
 def approve(conn, rule_id: int, now: datetime | None = None) -> None:
-    if os.environ.get("LOG_FIRST_MEMORY_DREAMER") == "1":
-        raise RuleError("the dreamer cannot approve rules")
+    _refuse_dreamer()
     row = _rule(conn, rule_id)
     _require(row, _PENDING, "approve")
     budget = config.load()["budget_rules"]
@@ -95,11 +99,13 @@ def approve(conn, rule_id: int, now: datetime | None = None) -> None:
 
 
 def reject(conn, rule_id: int) -> None:
+    _refuse_dreamer()
     _require(_rule(conn, rule_id), ("candidate", "proposed"), "reject")
     _set_status(conn, rule_id, "rejected")
 
 
 def retire(conn, rule_id: int) -> None:
+    _refuse_dreamer()
     _require(_rule(conn, rule_id), _COUNTED, "retire")
     with conn:
         conn.execute("DELETE FROM meta WHERE key=?", (f"retire_suggest:{rule_id}",))
@@ -107,6 +113,7 @@ def retire(conn, rule_id: int) -> None:
 
 
 def edit(conn, rule_id: int, text: str) -> None:
+    _refuse_dreamer()
     _rule(conn, rule_id)
     line = " ".join(text.split())[:config.load()["line_max_chars"]]
     if not line:

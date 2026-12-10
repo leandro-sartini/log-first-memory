@@ -91,6 +91,27 @@ class RulesTest(TempHome):
             rules.approve(self.conn, rid, now=NOW)
         self.assertEqual(self.status(rid), "proposed")
 
+    def test_dreamer_cannot_mutate_rules(self):
+        proposed = self.proposed_rule()
+        active = self.proposed_rule()
+        rules.approve(self.conn, active, now=NOW)
+        calls = {
+            "approve": (lambda: rules.approve(self.conn, proposed, now=NOW), proposed),
+            "edit": (lambda: rules.edit(self.conn, active, "Changed."), active),
+            "reject": (lambda: rules.reject(self.conn, proposed), proposed),
+            "retire": (lambda: rules.retire(self.conn, active), active),
+        }
+        os.environ["LOG_FIRST_MEMORY_DREAMER"] = "1"
+        for name, (call, rid) in calls.items():
+            with self.subTest(name):
+                before = tuple(self.conn.execute("SELECT * FROM cache WHERE id=?",
+                                                 (rid,)).fetchone())
+                with self.assertRaises(rules.RuleError):
+                    call()
+                after = tuple(self.conn.execute("SELECT * FROM cache WHERE id=?",
+                                                (rid,)).fetchone())
+                self.assertEqual(before, after)
+
     def test_approve_state_checks(self):
         rid, _ = rules.propose(self.conn, self.find("correction_a", "user", "tabs"),
                                text="Use spaces.", now=NOW)
