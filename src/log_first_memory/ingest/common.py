@@ -131,8 +131,9 @@ def _ingest_locked(conn, f, path: Path, cfg: dict, parse):
                          (cur.lastrowid, ev["text"]))
     for sid, ev in sessions.items():
         conn.execute(
-            "INSERT OR IGNORE INTO sessions(id, project, cwd, source_path, agent) "
-            "VALUES(?,?,?,?,?)", (sid, ev["project"], ev["cwd"], str(path), ev["agent"]))
+            "INSERT OR IGNORE INTO sessions(id, project, cwd, source_path, agent, name) "
+            "VALUES(?,?,?,?,?,?)",
+            (sid, ev["project"], ev["cwd"], str(path), ev["agent"], ev.get("name")))
         conn.execute(
             "UPDATE sessions SET cwd=COALESCE(cwd, ?), "
             "started_at=(SELECT MIN(ts) FROM events WHERE session_id=?), "

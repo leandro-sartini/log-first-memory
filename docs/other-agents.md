@@ -47,7 +47,7 @@ One JSON object per line, UTF-8. A file may hold many sessions.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `session` | yes | Session id, any non-empty string. |
+| `session` | yes | Session id, any non-empty string. It is stored under a short hash prefix plus a cleaned copy of the name (see below). |
 | `role` | yes | `user`, `agent` or `tool`. |
 | `text` | yes | The content, a non-empty string. |
 | `ts` | no | ISO 8601 time. Default: the time of ingest. |
@@ -56,12 +56,22 @@ One JSON object per line, UTF-8. A file may hold many sessions.
 | `tool` | no | Tool name. |
 | `project` | no | Default: the name of the file's parent folder. |
 | `cwd` | no | Working directory. |
-| `agent` | no | Free text naming the agent. Default: `unknown`. |
+| `agent` | no | Free text naming the agent. Default: `unknown`. Use the same value on every event of a session. |
 | `sidechain` | no | `true` for a helper or sub-agent message. |
 
 ```
 {"session": "run-42", "role": "user", "text": "Use spaces, not tabs.", "ts": "2026-03-04T05:06:07Z", "id": "m1", "project": "shop-api", "cwd": "/home/ana/shop-api", "agent": "my-agent"}
 ```
+
+Sessions from this format are stored under the id `<8 hex characters>.<name>`. The hex
+prefix is a hash of the agent and the session string, and the name is the session string
+with every character outside `A-Z a-z 0-9 . _ -` replaced by `_`, cut to 64 characters.
+So `session-1` and `session-2` get different pointers, a session string can never match a
+Claude Code session id, and the same session string under two agents is two sessions. That
+is why `agent` must be the same on every event of one session: a different `agent` value
+starts a different session. Pointers use only the short hash prefix, for example
+`s:9f3a1c27#3`. The original string is kept in the `name` column of `sessions`, so
+`recall sql "SELECT id, name FROM sessions"` finds a session by the name you gave it.
 
 Malformed lines, a partial last line, unknown roles and non-string text are skipped
 and counted, never fatal. A file that only grows is resumed from where it stopped.
@@ -77,7 +87,7 @@ recall log --session run-42 --role tool --tool Shell --agent my-agent < output.t
 
 Text comes from the argument or from standard input. Each call appends one line to
 `<data dir>/inbox/<agent>/<session>.jsonl`, ingests it, and prints the pointer of the
-new event (for example `s:run-42#3`). It is refused while `LOG_FIRST_MEMORY_DREAMER=1`.
+new event (for example `s:9f3a1c27#3`). It is refused while `LOG_FIRST_MEMORY_DREAMER=1`.
 
 **Trust note.** An event logged with `--role user` counts as the user's own words, and
 only those can serve as evidence for a behaviour rule. So the agent must not be able to

@@ -6,6 +6,7 @@ sidechain. See docs/other-agents.md for the full description.
 """
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,6 +32,15 @@ def _clean(s: str) -> str:
         return s
     except UnicodeEncodeError:
         return s.encode("utf-8", "replace").decode("utf-8")
+
+
+def stored_session_id(agent: str, session: str) -> str:
+    """The id a neutral session is stored under: a short hash of agent and session, then the
+    session name made safe. The hash keeps pointers unique and keeps a neutral session from
+    ever matching a Claude Code session id."""
+    agent, session = _clean(agent), _clean(session)
+    digest = hashlib.sha1(f"{agent}\0{session}".encode("utf-8")).hexdigest()[:8]
+    return f"{digest}.{re.sub(r'[^A-Za-z0-9._-]', '_', session)[:64]}"
 
 
 def _text_field(row: dict, key: str):
@@ -71,14 +81,17 @@ def _parser(path: Path):
         kind = row.get("kind", DEFAULT_KIND[role])
         if kind not in KINDS:
             return [], 1
+        agent = _text_field(row, "agent") or "unknown"
+        stored = stored_session_id(agent, session)
         rid = row.get("id")
         if isinstance(rid, (str, int)) and not isinstance(rid, bool) and str(rid):
-            uuid = f"{session}/{_clean(str(rid))}"
+            uuid = f"{stored}/{_clean(str(rid))}"
         else:
             uuid = hashlib.sha1(f"{path_text}:{lineno}".encode("utf-8", "replace")).hexdigest()
         return [{
-            "session": session, "project": _text_field(row, "project") or default_project,
-            "cwd": _text_field(row, "cwd"), "agent": _text_field(row, "agent") or "unknown",
+            "session": stored, "name": session,
+            "project": _text_field(row, "project") or default_project,
+            "cwd": _text_field(row, "cwd"), "agent": agent,
             "ts": _timestamp(row.get("ts")), "uuid": uuid, "block": 0, "kind": kind,
             "speaker": SPEAKERS[role], "tool": _text_field(row, "tool"), "text": text,
             "sidechain": row.get("sidechain") is True}], 0

@@ -8,10 +8,15 @@ from unittest import mock
 
 from tests.helpers import TempHome
 from tests.test_cli import run_cli
-from log_first_memory import cli, db, paths, refs, rules
+from log_first_memory import cli, db, paths, query, refs, rules
+from log_first_memory.ingest import events_jsonl
 
 
 class LogTest(TempHome):
+    @staticmethod
+    def sid(session, agent="unknown"):
+        return events_jsonl.stored_session_id(agent, session)
+
     def inbox_file(self, agent, session):
         return Path(self.home) / "inbox" / agent / f"{session}.jsonl"
 
@@ -26,7 +31,7 @@ class LogTest(TempHome):
         code, out, err = run_cli("log", "--session", "sess-1", "--role", "user",
                                  "--agent", "robo", "--project", "shop", "Use tabs, not spaces.")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(out.strip(), "s:sess-1#1")
+        self.assertEqual(out.strip(), f"s:{self.sid('sess-1', 'robo')[:8]}#1")
         line = json.loads(self.inbox_file("robo", "sess-1").read_text())
         self.assertEqual((line["session"], line["role"], line["text"], line["agent"],
                           line["project"]), ("sess-1", "user", "Use tabs, not spaces.",
@@ -40,7 +45,7 @@ class LogTest(TempHome):
     def test_pointer_counts_up_and_reingest_adds_nothing(self):
         for i in (1, 2, 3):
             _, out, _ = run_cli("log", "--session", "sess-1", "--role", "agent", f"reply {i}")
-            self.assertEqual(out.strip(), f"s:sess-1#{i}")
+            self.assertEqual(out.strip(), f"s:{self.sid('sess-1')[:8]}#{i}")
         code, out, _ = run_cli("ingest")
         self.assertEqual(code, 0)
         self.assertIn("ingested 0 events", out)
@@ -115,10 +120,11 @@ class LogTest(TempHome):
         run_cli("log", "--session", "sess-1", "--role", "tool", "--tool", "Shell", "output")
         conn = db.connect()
         self.addCleanup(conn.close)
-        self.assertEqual(rules.propose(conn, "s:sess-1#1", text="Run the linter.")[1],
+        prefix = self.sid("sess-1")[:8]
+        self.assertEqual(rules.propose(conn, f"s:{prefix}#1", text="Run the linter.")[1],
                          "candidate")
         with self.assertRaises(rules.RuleError):
-            rules.propose(conn, "s:sess-1#2", text="x")
+            rules.propose(conn, f"s:{prefix}#2", text="x")
 
     def test_refused_for_the_dreamer(self):
         os.environ["LOG_FIRST_MEMORY_DREAMER"] = "1"
@@ -154,11 +160,51 @@ class LogTest(TempHome):
         code, _, _ = run_cli("log", "--session", "s", "--role", "user", "x")
         self.assertEqual(code, 0)
 
-    def test_pointer_with_dots_and_underscores_resolves(self):
-        self.assertEqual(refs.parse_ref("s:a.b_c1#4"), ("a.b_c1", 4))
-        _, out, _ = run_cli("log", "--session", "a.b_c1", "--role", "agent", "x")
-        self.assertEqual(out.strip(), "s:a.b_c1#1")
+    def test_session_ids_that_share_a_prefix_get_distinct_pointers(self):
+        _, p1, _ = run_cli("log", "--session", "session-1", "--role", "agent", "first one")
+        _, p2, _ = run_cli("log", "--session", "session-2", "--role", "agent", "second one")
+        self.assertNotEqual(p1.split("#")[0], p2.split("#")[0])
+        for ptr, word in ((p1, "first"), (p2, "second")):
+            prefix, seq = refs.parse_ref(ptr.strip())
+            self.assertIn(f"{word} one", query.read_window(prefix, seq, seq))
 
+    def test_session_name_with_spaces_gets_a_parseable_pointer(self):
+        _, out, _ = run_cli("log", "--session", "my session", "--role", "agent", "x")
+        prefix, seq = refs.parse_ref(out.strip())
+        self.assertEqual(seq, 1)
+        row = self.rows("SELECT id, name FROM sessions")[0]
+        self.assertEqual((row["id"], row["name"]), (self.sid("my session"), "my session"))
+        self.assertEqual(row["id"], f"{row['id'][:8]}.my_session")
+
+    def test_stored_id_is_truncated_and_the_raw_name_is_kept(self):
+        name = "x" * 200
+        run_cli("log", "--session", name, "--role", "agent", "x")
+        row = self.rows("SELECT id, name FROM sessions")[0]
+        self.assertEqual(row["name"], name)
+        self.assertEqual(len(row["id"]), 8 + 1 + 64)
+
+    def test_same_session_name_under_two_agents_is_two_sessions(self):
+        _, pa, _ = run_cli("log", "--session", "run", "--role", "agent", "--agent", "A", "x")
+        _, pb, _ = run_cli("log", "--session", "run", "--role", "agent", "--agent", "B", "y")
+        self.assertNotEqual(pa.split("#")[0], pb.split("#")[0])
+        self.assertEqual(len(self.rows("SELECT id FROM sessions")), 2)
+        self.assertTrue(pa.strip().endswith("#1") and pb.strip().endswith("#1"))
+
+    def test_a_claude_code_session_id_cannot_be_joined_through_log(self):
+        native = "4f2a9c1e-1111-2222-3333-444455556666"
+        conn = db.connect()
+        with conn:
+            conn.execute("INSERT INTO sessions(id, event_count) VALUES(?, 1)", (native,))
+            conn.execute("INSERT INTO events(session_id, seq, uuid, block, kind, speaker, text) "
+                         "VALUES(?, 1, 'u1', 0, 'user_text', 'user', 'native')", (native,))
+        conn.close()
+        _, out, _ = run_cli("log", "--session", native, "--role", "agent", "forged")
+        self.assertEqual(out.strip().split("#")[1], "1")
+        self.assertEqual(len(self.rows("SELECT id FROM sessions")), 2)
+        self.assertEqual(self.rows("SELECT count(*) FROM events WHERE session_id=?"
+                                   .replace("?", f"'{native}'"))[0][0], 1)
+        self.assertEqual(self.rows("SELECT agent FROM sessions WHERE id="
+                                   f"'{native}'")[0][0], "claude-code")
 
 if __name__ == "__main__":
     unittest.main()

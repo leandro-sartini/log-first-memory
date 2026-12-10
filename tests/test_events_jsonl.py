@@ -11,6 +11,14 @@ from log_first_memory.ingest import events_jsonl
 from tests.test_cli import run_cli
 
 
+S1 = events_jsonl.stored_session_id("helper-bot", "sess-one")
+S2 = events_jsonl.stored_session_id("unknown", "sess-two")
+
+
+def sid(session, agent="unknown"):
+    return events_jsonl.stored_session_id(agent, session)
+
+
 class EventsJsonlTest(TempHome):
     def setUp(self):
         super().setUp()
@@ -37,16 +45,16 @@ class EventsJsonlTest(TempHome):
 
     def test_ingest_two_sessions_with_all_fields(self):
         self.assertEqual(events_jsonl.ingest_file(self.conn, self.path), self.count)
-        one = self.events("sess-one")
+        one = self.events(S1)
         self.assertEqual([(e["kind"], e["speaker"], e["tool"]) for e in one], [
             ("user_text", "user", None), ("assistant_text", "agent", None),
             ("tool_use", "agent", "Shell"), ("tool_result", "tool", "Shell"),
             ("thinking", "agent", None), ("assistant_text", "agent", None)])
         self.assertEqual([e["sidechain"] for e in one], [0, 0, 0, 0, 0, 1])
         self.assertEqual(one[0]["ts"], "2026-02-01T09:00:00.000Z")
-        self.assertEqual(one[0]["uuid"], "sess-one/e1")
+        self.assertEqual(one[0]["uuid"], f"{S1}/e1")
         self.assertEqual([e["seq"] for e in one], [1, 2, 3, 4, 5, 6])
-        s = self.conn.execute("SELECT * FROM sessions WHERE id='sess-one'").fetchone()
+        s = self.conn.execute("SELECT * FROM sessions WHERE id=?", (S1,)).fetchone()
         self.assertEqual((s["agent"], s["project"], s["cwd"], s["event_count"]),
                          ("helper-bot", "shop-api", generate.SHOP_CWD, 6))
         self.assertEqual(s["started_at"], "2026-02-01T09:00:00.000Z")
@@ -54,9 +62,9 @@ class EventsJsonlTest(TempHome):
 
     def test_defaults(self):
         events_jsonl.ingest_file(self.conn, self.path)
-        s = self.conn.execute("SELECT * FROM sessions WHERE id='sess-two'").fetchone()
+        s = self.conn.execute("SELECT * FROM sessions WHERE id=?", (S2,)).fetchone()
         self.assertEqual((s["agent"], s["project"], s["cwd"]), ("unknown", "shop", None))
-        two = self.events("sess-two")
+        two = self.events(S2)
         self.assertEqual(len(two), 2)
         self.assertTrue(all(e["ts"].endswith("Z") and e["sidechain"] == 0 for e in two))
 
@@ -69,7 +77,7 @@ class EventsJsonlTest(TempHome):
     def test_default_ids_survive_losing_the_offset(self):
         events_jsonl.ingest_file(self.conn, self.path)
         ids = [r[0] for r in self.conn.execute(
-            "SELECT uuid FROM events WHERE session_id='sess-two' ORDER BY seq")]
+            "SELECT uuid FROM events WHERE session_id=? ORDER BY seq", (S2,))]
         self.assertEqual(len(set(ids)), 2)
         with self.conn:
             self.conn.execute("DELETE FROM ingest_state")
@@ -81,7 +89,7 @@ class EventsJsonlTest(TempHome):
         events_jsonl.ingest_file(self.conn, self.path)
         self.append({"session": "sess-two", "role": "user", "text": "Third line."})
         self.assertEqual(events_jsonl.ingest_file(self.conn, self.path), 1)
-        two = self.events("sess-two")
+        two = self.events(S2)
         self.assertEqual([e["seq"] for e in two], [1, 2, 3])
         # the new line's default id is based on its true line number
         with self.conn:
@@ -118,7 +126,7 @@ class EventsJsonlTest(TempHome):
         with open(self.path, "ab") as f:
             f.write(b' done"}\n')
         self.assertEqual(events_jsonl.ingest_file(self.conn, self.path), 1)
-        self.assertEqual(self.events("s9")[0]["text"], "half done")
+        self.assertEqual(self.events(sid("s9"))[0]["text"], "half done")
 
     def test_ingest_all_scans_a_directory_recursively(self):
         other = self.dir / "deep" / "er" / "more.jsonl"
@@ -137,7 +145,7 @@ class EventsJsonlTest(TempHome):
         events_jsonl.ingest_file(self.conn, self.path)
         hits, _ = search.search_with_notice("marmalade", None, True, False, None, None, 10)
         self.assertEqual(len(hits), 1)
-        out = query.read_window("sess-one", 1, 6)
+        out = query.read_window(S1[:8], 1, 6)
         self.assertIn("marmalade-cache", out)
         self.assertIn("user/user_text", out)
 
@@ -147,17 +155,17 @@ class EventsJsonlTest(TempHome):
 
     def test_rule_evidence_user_accepted_tool_refused(self):
         events_jsonl.ingest_file(self.conn, self.path)
-        rid, status = rules.propose(self.conn, "s:sess-one#1", text="Use marmalade-cache.")
+        rid, status = rules.propose(self.conn, f"s:{S1[:8]}#1", text="Use marmalade-cache.")
         self.assertEqual(status, "candidate")
         for seq in (2, 4):  # agent reply, tool result
             with self.assertRaises(rules.RuleError):
-                rules.propose(self.conn, f"s:sess-one#{seq}", text="x")
+                rules.propose(self.conn, f"s:{S1[:8]}#{seq}", text="x")
 
     def test_user_role_with_a_non_default_kind_is_not_evidence(self):
         self.append({"session": "s5", "role": "user", "kind": "tool_result", "text": "x"})
         events_jsonl.ingest_file(self.conn, self.path)
         with self.assertRaises(rules.RuleError):
-            rules.propose(self.conn, "s:s5#1", text="x")
+            rules.propose(self.conn, f"s:{sid('s5')[:8]}#1", text="x")
 
     def test_hostile_text_does_not_raise(self):
         events_jsonl.ingest_file(self.conn, self.path)
@@ -170,7 +178,7 @@ class EventsJsonlTest(TempHome):
                      "agent": 5, "tool": 7, "project": 3, "cwd": [], "sidechain": "yes"})
         res = events_jsonl.ingest_all(self.conn, root=self.dir)
         self.assertEqual(res["failed"], 0)
-        evs = self.events("h")
+        evs = self.events(sid("h"))
         self.assertEqual(len(evs), 5)
         self.assertEqual(evs[1]["bulk"], 1)
         self.assertTrue(evs[3]["ts"].endswith("Z"))
@@ -178,6 +186,35 @@ class EventsJsonlTest(TempHome):
     def test_archive_copy_is_written(self):
         events_jsonl.ingest_file(self.conn, self.path)
         self.assertTrue(list(paths.archive_dir().rglob("*.jsonl.gz")))
+
+
+class SessionNamespaceTest(TempHome):
+    def setUp(self):
+        super().setUp()
+        self.path = Path(self._tmp) / "drop" / "x.jsonl"
+        self.path.parent.mkdir()
+        self.conn = db.connect()
+        self.addCleanup(self.conn.close)
+
+    def write(self, *objs):
+        self.path.write_text("".join(json.dumps(o) + "\n" for o in objs))
+
+    def test_slash_in_session_or_id_cannot_collide(self):
+        self.write({"session": "a/b", "id": "c", "role": "user", "text": "one"},
+                   {"session": "a", "id": "b/c", "role": "user", "text": "two"})
+        self.assertEqual(events_jsonl.ingest_file(self.conn, self.path), 2)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM sessions").fetchone()[0], 2)
+        self.assertEqual(events_jsonl.ingest_file(self.conn, self.path), 0)
+        self.write({"session": "a/b", "id": "c", "role": "user", "text": "one"},
+                   {"session": "a", "id": "b/c", "role": "user", "text": "two"})
+        with self.conn:
+            self.conn.execute("DELETE FROM ingest_state")
+        self.assertEqual(events_jsonl.ingest_file(self.conn, self.path), 0)
+
+    def test_stored_id_shape(self):
+        stored = events_jsonl.stored_session_id("bot", "my/odd session")
+        self.assertRegex(stored, r"^[0-9a-f]{8}\.my_odd_session$")
+        self.assertNotEqual(stored, events_jsonl.stored_session_id("other", "my/odd session"))
 
 
 class SourcesTest(TempHome):
@@ -240,7 +277,7 @@ class SourcesTest(TempHome):
         res = ingest.ingest_all_sources(self.conn)
         self.assertEqual(res["events"], 1)
         self.assertEqual(self.conn.execute(
-            "SELECT project FROM sessions WHERE id='s1'").fetchone()[0], "robo")
+            "SELECT project FROM sessions WHERE id=?", (sid("s1"),)).fetchone()[0], "robo")
 
     def test_inbox_not_scanned_twice_when_configured(self):
         inbox = Path(self.home) / "inbox"

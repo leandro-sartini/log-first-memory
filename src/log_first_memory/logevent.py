@@ -58,7 +58,7 @@ def log_event(conn, session: str, role: str, text: str, agent: str = "unknown",
     _append(path, (json.dumps(obj) + "\n").encode("utf-8"))
     events_jsonl.ingest_file(conn, path)
     row = conn.execute("SELECT session_id, seq FROM events WHERE uuid=?",
-                       (f"{session}/{event_id}",)).fetchone()
+                       (f"{events_jsonl.stored_session_id(agent or 'unknown', session)}/{event_id}",)).fetchone()
     if row is None:
         raise ValueError("the event was written but could not be ingested")
     return refs.format_ref(row[0], row[1])

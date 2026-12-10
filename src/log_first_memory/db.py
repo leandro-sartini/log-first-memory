@@ -8,7 +8,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(
     id TEXT PRIMARY KEY, project TEXT, cwd TEXT, started_at TEXT, ended_at TEXT,
     event_count INTEGER, source_path TEXT, is_dreamer INTEGER DEFAULT 0,
-    agent TEXT NOT NULL DEFAULT 'claude-code');
+    agent TEXT NOT NULL DEFAULT 'claude-code', name TEXT);
 CREATE TABLE IF NOT EXISTS events(
     id INTEGER PRIMARY KEY, session_id TEXT, seq INTEGER, ts TEXT, uuid TEXT,
     block INTEGER, kind TEXT, speaker TEXT, tool TEXT, text TEXT,
@@ -55,7 +55,8 @@ def FTS5_AVAILABLE() -> bool:
 
 
 # Columns added to `sessions` after the first release: (name, definition).
-_ADDED_COLUMNS = (("agent", "TEXT NOT NULL DEFAULT 'claude-code'"),)
+_ADDED_COLUMNS = (("agent", "TEXT NOT NULL DEFAULT 'claude-code'"),
+                  ("name", "TEXT"))
 
 
 def _add_column(conn, name: str, definition: str) -> None:
