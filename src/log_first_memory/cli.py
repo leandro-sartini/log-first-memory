@@ -3,7 +3,7 @@ import argparse
 import sqlite3
 import sys
 
-from . import db, paths, query
+from . import db, paths, query, search
 from .ingest import claude_code
 
 NOT_INITIALISED = "log-first-memory is not initialised. Run: recall init"
@@ -50,11 +50,30 @@ def _cmd_ingest(args) -> str:
         conn.close()
 
 
+def _add_search(sub):
+    sub.add_argument("text")
+    scope = sub.add_mutually_exclusive_group()
+    scope.add_argument("--project")
+    scope.add_argument("--all-projects", action="store_true")
+    sub.add_argument("--all", action="store_true", help="include bulk tool output")
+    sub.add_argument("--speaker", choices=["user", "agent", "tool"])
+    sub.add_argument("--since", metavar="YYYY-MM-DD")
+    sub.add_argument("--limit", type=int, default=10)
+
+
+def _cmd_search(args) -> str:
+    hits, notice = search.search_with_notice(
+        args.text, args.project, args.all_projects, args.all, args.speaker,
+        args.since, args.limit)
+    return search.format_hits(hits, notice)
+
+
 # name -> (help, argument setup or None, handler). Later tasks add rows here.
 COMMANDS = {
     "describe": ("show tables, counts and the pointer format", None, _cmd_describe),
     "read": ("print a window of events verbatim", _add_read, _cmd_read),
     "sql": ("run one read-only SELECT", _add_sql, _cmd_sql),
+    "search": ("ranked full-text search", _add_search, _cmd_search),
     "ingest": ("ingest transcripts into the log", _add_ingest, _cmd_ingest),
 }
 
