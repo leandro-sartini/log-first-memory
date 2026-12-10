@@ -90,11 +90,16 @@ Text comes from the argument or from standard input. Each call appends one line 
 new event (for example `s:9f3a1c27#3`). It is refused while `LOG_FIRST_MEMORY_DREAMER=1`.
 
 **Trust note.** An event logged with `--role user` counts as the user's own words, and
-only those can serve as evidence for a behaviour rule. So the agent must not be able to
-fabricate them: log `--role user` from a wrapper that sees the real user input, not from
-a command the model chooses to run. Inside Claude Code (`CLAUDECODE=1`),
-`recall log --role user` is refused, because those sessions are ingested from
-transcripts. Rules still need the user's own approval in their own terminal.
+only those can serve as evidence for a behaviour rule. Log `--role user` from a wrapper
+that sees the real user input, not from a command the model chooses to run. Inside Claude
+Code, two guards make it harder for an agent to be talked into forging such events:
+`recall log --role user` is refused when `CLAUDECODE=1`, and the PreToolUse hook denies
+shell commands that log `--role user` or ingest an `events-jsonl` file. They are guards
+against an agent being talked into it, not a barrier, because the agent runs as the same
+operating system user and can write the database or the inbox files directly. Outside
+Claude Code nothing stops an agent from logging `--role user`. So with other agents, read
+rule proposals and their evidence before approving them. Rules still need the user's own
+approval in their own terminal.
 
 ## C. The dreamer contract
 

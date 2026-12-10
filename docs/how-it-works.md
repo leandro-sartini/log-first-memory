@@ -16,7 +16,7 @@ L2 is written only by ingest and is never edited or deleted. If L0 and L1 were l
 
 Ingest goes through adapters, one per source format, listed in `ingest/__init__.py` and sharing `ingest/common.py` (one write transaction per file, byte-offset resume, sequence numbers, search index rows, archive copy). Two ship today: `claude-code`, which reads Claude Code transcripts, and `events-jsonl`, a small neutral format any agent can write, either as files in the `inbox/` folder or one line at a time with `recall log`. The `sources` setting in `config.json` says what to ingest. Each session records which agent it came from. Claude Code is the only agent with a native adapter and packaged hooks; see [other-agents.md](other-agents.md).
 
-Only text with speaker `user` and kind `user_text` can be rule evidence. A `recall log --role user` event counts as the user's own words, so it is refused inside Claude Code (`CLAUDECODE=1`), where the agent could otherwise fabricate them, and refused for the dreamer.
+Only text with speaker `user` and kind `user_text` can be rule evidence. A `recall log --role user` event counts as the user's own words. Inside Claude Code it is refused when `CLAUDECODE=1`, and the PreToolUse hook denies shell commands that log `--role user` or ingest an `events-jsonl` file. These are guards against an agent being talked into forging user messages, not a barrier, because the agent runs as the same operating system user. Outside Claude Code nothing stops an agent from logging `--role user`, so with other agents, read rule proposals and their evidence before approving them. The dreamer may not run `recall log` at all.
 
 ## The life of a question
 
