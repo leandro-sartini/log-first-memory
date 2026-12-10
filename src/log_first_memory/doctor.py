@@ -8,7 +8,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import cache, db, ingest, paths
+from . import cache, config, db, ingest, paths
 
 FTS5_MISSING = ("This Python's SQLite has no FTS5 support; log-first-memory needs it. "
                 "Try a python.org or Homebrew Python.")
@@ -87,6 +87,34 @@ def _database_checks(db_file: Path) -> list[tuple[str, bool, str]]:
                                    "at ingest (they are skipped, not stored)")]
 
 
+def _dreamer_check(cfg: dict) -> tuple[str, bool, str]:
+    cmd = cfg.get("dreamer_cmd")
+    exe = cmd[0] if isinstance(cmd, list) and cmd and isinstance(cmd[0], str) else None
+    if exe and shutil.which(exe):
+        return ("dreamer", True, f"{exe} found on PATH")
+    return ("dreamer", True,
+            f"warning: {exe or 'the dreamer command'} is not on PATH. Summaries, pinned "
+            "facts and rule proposals need a dreamer command (dreamer_cmd in config.json); "
+            "search works without it")
+
+
+def _sources_check(cfg: dict) -> tuple[str, bool, str]:
+    parts, ok = [], True
+    for fmt, path in ingest.configured_sources(cfg):
+        if fmt not in ingest.ADAPTERS:
+            parts.append(f"{fmt} (unknown format)")
+            ok = False
+        elif fmt != "claude-code" and not path:
+            parts.append(f"{fmt} (no path)")
+            ok = False
+        elif path and not Path(path).expanduser().exists():
+            parts.append(f"{fmt}: {path} (missing)")
+            ok = False
+        else:
+            parts.append(f"{fmt}: {path}" if path else fmt)
+    return ("sources", ok, "; ".join(parts) or "none configured")
+
+
 def check() -> list[tuple[str, bool, str]]:
     """(name, ok, message) per check. Reads only; never creates or changes anything."""
     version = ".".join(map(str, sys.version_info[:3]))
@@ -102,6 +130,7 @@ def check() -> list[tuple[str, bool, str]]:
     out.append(("permissions", not problems,
                 "; ".join(problems) or ("data dir 700, database 600"
                                         if dir_mode is not None else "no data dir yet")))
+    cfg = config.load() if home.is_dir() else config.DEFAULTS  # load() would create home
     root = paths.transcripts_root()
     if root.is_dir():
         n = len(list(root.glob("*/*.jsonl")))
@@ -109,8 +138,9 @@ def check() -> list[tuple[str, bool, str]]:
     else:
         out.append(("transcripts", False, f"{root} does not exist"))
     out += _database_checks(home / "memory.db")
-    out.append(("claude", True, "claude found on PATH" if shutil.which("claude")
-                else "warning: claude is not on PATH, so the dreamer will not run"))
+    out.append(_dreamer_check(cfg))
+    out.append(_sources_check(cfg) if home.is_dir()
+               else ("sources", True, "no data dir yet"))
     days = _retention_days()
     out.append(("retention", True,
                 f"Claude Code keeps transcripts for {days} days (cleanupPeriodDays); "
