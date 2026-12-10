@@ -3,7 +3,7 @@ import argparse
 import sqlite3
 import sys
 
-from . import db, paths, query, search
+from . import cache, db, paths, query, search
 from .ingest import claude_code
 
 NOT_INITIALISED = "log-first-memory is not initialised. Run: recall init"
@@ -68,12 +68,22 @@ def _cmd_search(args) -> str:
     return search.format_hits(hits, notice)
 
 
+def _cmd_render(args) -> str:
+    conn = db.connect()
+    try:
+        cache.write_hot(conn)
+        return cache.render(conn)
+    finally:
+        conn.close()
+
+
 # name -> (help, argument setup or None, handler). Later tasks add rows here.
 COMMANDS = {
     "describe": ("show tables, counts and the pointer format", None, _cmd_describe),
     "read": ("print a window of events verbatim", _add_read, _cmd_read),
     "sql": ("run one read-only SELECT", _add_sql, _cmd_sql),
     "search": ("ranked full-text search", _add_search, _cmd_search),
+    "render": ("write hot.md and print the pinned cache", None, _cmd_render),
     "ingest": ("ingest transcripts into the log", _add_ingest, _cmd_ingest),
 }
 

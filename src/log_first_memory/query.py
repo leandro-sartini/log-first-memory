@@ -1,9 +1,10 @@
 """The read-only tools: describe, read and sql."""
+import os
 import re
 import sqlite3
 import time
 
-from . import access, config, db, refs
+from . import access, cache, config, db, refs
 
 ERROR_PREFIX = "error: "
 _SQL_NOTICE_RESERVE = 80
@@ -73,6 +74,9 @@ def read_window(session: str, seq_from: int, seq_to: int) -> str:
             (sid, seq_from, seq_to, cap + 1)).fetchall()
     finally:
         conn.close()
+    if not rows:
+        access.log("read", f"{refs.format_ref(sid, seq_from)}-{seq_to}", sid)
+        return "no events in range"
     more = len(rows) > cap
     rows = rows[:cap]
     out = []
@@ -81,9 +85,23 @@ def read_window(session: str, seq_from: int, seq_to: int) -> str:
         out.append(f"#{r['seq']} {r['ts']} {r['speaker']}/{r['kind']}{tool}\n{r['text']}")
     if more:
         out.append(f"… truncated at {cap} events; continue from {rows[-1]['seq'] + 1}")
-    access.log("read", f"{refs.format_ref(sid, seq_from)}-{seq_to}", sid,
-               rows[0]["seq"] if rows else None, rows[-1]["seq"] if rows else None, 1)
+    first, last = rows[0]["seq"], rows[-1]["seq"]
+    access.log("read", f"{refs.format_ref(sid, seq_from)}-{seq_to}", sid, first, last, 1)
+    _record_hits(sid, first, last)
     return "\n".join(out)
+
+
+def _record_hits(session_id: str, seq_from: int, seq_to: int) -> None:
+    if os.environ.get("LOG_FIRST_MEMORY_DREAMER") == "1":
+        return
+    try:
+        conn = db.connect()
+        try:
+            cache.record_read_hits(conn, session_id, seq_from, seq_to)
+        finally:
+            conn.close()
+    except Exception:  # a lookup must not fail because hit counting failed
+        pass
 
 
 def _single_statement(text: str) -> str:
