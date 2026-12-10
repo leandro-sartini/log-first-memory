@@ -34,12 +34,17 @@ Pick one of two routes.
 
 **Route 1: write the neutral format into the inbox.** Put `.jsonl` files anywhere
 under `<data dir>/inbox/` (default `~/.log-first-memory/inbox/`, created by
-`recall init`). It is always scanned, on `recall ingest`, at session start and by
-`recall init`. To scan other places, add them to `sources` in `config.json`:
+`recall init`). The inbox is scanned by `recall ingest`, `recall init` and `recall log`.
+It is also scanned at session start, but only when the Claude Code hooks are installed.
+With another agent, call `recall ingest` from your own hook or a cron job. To scan other
+places, add them to `sources` in `config.json`:
 
 ```
 {"sources": [{"format": "claude-code"}, {"format": "events-jsonl", "path": "/data/exports"}]}
 ```
+
+The Claude Code SessionEnd hook ingests the Claude Code transcript of the session that
+ended, whatever `sources` says.
 
 Or ingest once: `recall ingest --format events-jsonl --path /data/exports`.
 
@@ -111,7 +116,8 @@ this contract:
 - It receives the prompt on standard input.
 - It can run shell commands, with `recall` on its PATH.
 - It is launched with `LOG_FIRST_MEMORY_DREAMER=1`. In that mode `recall` allows only
-  `search`, `sql`, `read`, `describe` and `dream-write`.
+  `search`, `sql`, `read`, `describe`, `dream-write` and `hook` (which does nothing).
+  Every other command, including `log` and `ingest`, is refused.
 - It should be restricted to running `recall` and nothing else.
 - Exit code 0 means it finished.
 

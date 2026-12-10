@@ -80,6 +80,20 @@ class DoctorTest(TempHome):
         self.assertTrue(results["dreamer"][0])  # a warning, never a failure
         self.assertTrue(results["sources"][0], results["sources"])
 
+    def test_no_claude_code_directory_is_a_warning_and_has_no_retention_line(self):
+        init_quietly()
+        results = self.results()
+        ok, msg = results["transcripts"]
+        self.assertTrue(ok)
+        self.assertIn("Claude Code transcripts were not found", msg)
+        self.assertIn("other sources still work", msg)
+        self.assertNotIn("retention", results)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            doctor.report()
+        self.assertRegex(out.getvalue(), r"(?m)^warn transcripts: ")
+        self.assertNotIn("FAIL transcripts", out.getvalue())
+
     def test_doctor_reports_overridden_transcripts_dir(self):
         other = Path(self._tmp) / "other"
         generate.write_corpus(other)
@@ -105,6 +119,7 @@ class DoctorTest(TempHome):
         self.assertFalse(results["database"][0])
 
     def test_retention_read_from_settings(self):
+        generate.write_corpus(Path(self.claude_dir))
         Path(self.claude_dir, "settings.json").write_text(
             json.dumps({"cleanupPeriodDays": 90}), encoding="utf-8")
         self.assertIn("90", self.results()["retention"][1])
@@ -150,10 +165,13 @@ class DoctorTest(TempHome):
         Path(self.home, "config.json").write_text(json.dumps({"sources": [
             {"format": "claude-code"}, {"format": "events-jsonl", "path": "/no/such/dir"}]}))
         ok, msg = self.results()["sources"]
-        self.assertFalse(ok)
+        self.assertTrue(ok)
         self.assertIn("/no/such/dir (missing)", msg)
-        with contextlib.redirect_stdout(io.StringIO()):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
             self.assertEqual(doctor.report(), 0)  # still not a failing exit code
+        self.assertRegex(out.getvalue(), r"(?m)^warn sources: ")
+        self.assertNotIn("FAIL sources", out.getvalue())
 
     def test_cli_wiring(self):
         for argv in (["init"], ["doctor"], ["hook", "session-start"]):

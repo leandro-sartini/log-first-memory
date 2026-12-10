@@ -99,7 +99,7 @@ def _dreamer_check(cfg: dict) -> tuple[str, bool, str]:
 
 
 def _sources_check(cfg: dict) -> tuple[str, bool, str]:
-    parts, ok = [], True
+    parts, ok, warn = [], True, False
     for fmt, path in ingest.configured_sources(cfg):
         if fmt not in ingest.ADAPTERS:
             parts.append(f"{fmt} (unknown format)")
@@ -109,10 +109,11 @@ def _sources_check(cfg: dict) -> tuple[str, bool, str]:
             ok = False
         elif path and not Path(path).expanduser().exists():
             parts.append(f"{fmt}: {path} (missing)")
-            ok = False
+            warn = True
         else:
             parts.append(f"{fmt}: {path}" if path else fmt)
-    return ("sources", ok, "; ".join(parts) or "none configured")
+    text = "; ".join(parts) or "none configured"
+    return ("sources", ok, f"warning: {text}" if ok and warn else text)
 
 
 def check() -> list[tuple[str, bool, str]]:
@@ -136,20 +137,24 @@ def check() -> list[tuple[str, bool, str]]:
         n = len(list(root.glob("*/*.jsonl")))
         out.append(("transcripts", True, f"{root} holds {n} transcripts"))
     else:
-        out.append(("transcripts", False, f"{root} does not exist"))
+        out.append(("transcripts", True,
+                    f"warning: Claude Code transcripts were not found at {root}; "
+                    "other sources still work"))
     out += _database_checks(home / "memory.db")
     out.append(_dreamer_check(cfg))
     out.append(_sources_check(cfg) if home.is_dir()
                else ("sources", True, "no data dir yet"))
-    days = _retention_days()
-    out.append(("retention", True,
-                f"Claude Code keeps transcripts for {days} days (cleanupPeriodDays); "
-                "older ones are gone unless log-first-memory archived them"))
+    if root.is_dir():
+        days = _retention_days()
+        out.append(("retention", True,
+                    f"Claude Code keeps transcripts for {days} days (cleanupPeriodDays); "
+                    "older ones are gone unless log-first-memory archived them"))
     return out
 
 
 def report() -> int:
     results = check()
     for name, ok, message in results:
-        print(f"{'ok  ' if ok else 'FAIL'} {name}: {message}")
+        status = "FAIL" if not ok else "warn" if message.startswith("warning:") else "ok  "
+        print(f"{status} {name}: {message}")
     return 1 if any(not ok for name, ok, _ in results if name in ("python", "fts5")) else 0
