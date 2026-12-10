@@ -96,6 +96,31 @@ class SearchTest(TempHome):
                      '""', "", "a\x00b", "\x00", "a\x07b\x1f"]:
             self.assertIsInstance(search.search(text), list, text)
 
+    def test_partial_match_fallback(self):
+        query = "shop api deploy target environment"
+        hits, notice = search.search_with_notice(query)
+        self.assertEqual(notice, "no event has all the words; showing partial matches")
+        self.assertTrue(any("deploy target" in h.snippet for h in hits))
+        self.assertTrue(search.format_hits(hits, notice).startswith(notice + "\n"))
+
+    def test_no_notice_when_all_words_match(self):
+        hits, notice = search.search_with_notice("deploy target")
+        self.assertTrue(hits)
+        self.assertIsNone(notice)
+
+    def test_single_token_does_not_retry(self):
+        hits, notice = search.search_with_notice("nonexistentword")
+        self.assertEqual((hits, notice), ([], None))
+
+    def test_to_match_any(self):
+        self.assertEqual(search.to_match_any('a "b" c'), '"a" OR "b" OR "c"')
+        self.assertEqual(search.to_match_any(""), "")
+
+    def test_hostile_input_through_or_path(self):
+        for text in ["don't x", "s:4f2a y", "foo-bar baz", '"unbalanced z', "AND OR", "NEAR( x",
+                     "* *", 'a ""', "a\x00b c", "a\x07b\x1f d"]:
+            self.assertIsInstance(search.search(text), list, text)
+
     def test_summary_prints_once_under_first_hit(self):
         sid = self.corpus["basic"]["session_id"]
         conn = db.connect()

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from . import access, db, paths, refs
 
 FALLBACK_NOTICE = "no matches in this project; showing all projects"
+PARTIAL_NOTICE = "no event has all the words; showing partial matches"
 _CANDIDATES = 50
 _SNIPPET_MAX = 200
 _SPEAKER_WEIGHT = {"user": 1.5, "agent": 1.0, "tool": 0.7}
@@ -26,11 +27,18 @@ class Hit:
     score: float
 
 
-def to_match(text: str) -> str:
+def _tokens(text: str) -> list[str]:
     cleaned = "".join(" " if unicodedata.category(c) == "Cc" else c
                       for c in text.replace('"', ""))
-    tokens = cleaned.split()
-    return " ".join(f'"{t}"' for t in tokens)
+    return cleaned.split()
+
+
+def to_match(text: str) -> str:
+    return " ".join(f'"{t}"' for t in _tokens(text))
+
+
+def to_match_any(text: str) -> str:
+    return " OR ".join(f'"{t}"' for t in _tokens(text))
 
 
 def score(bm25: float, age_days: float, speaker: str) -> float:
@@ -98,6 +106,14 @@ def _run_query(conn, match, project, include_bulk, speaker, since) -> list[Hit]:
     return hits
 
 
+def _scoped(conn, match, scope, may_widen, include_bulk, speaker, since):
+    hits = _query(conn, match, scope, include_bulk, speaker, since)
+    if not hits and scope is not None and may_widen:
+        hits = _query(conn, match, None, include_bulk, speaker, since)
+        return hits, FALLBACK_NOTICE if hits else None
+    return hits, None
+
+
 def search_with_notice(text: str, project: str | None = None, all_projects: bool = False,
                        include_bulk: bool = False, speaker: str | None = None,
                        since: str | None = None, limit: int = 10) -> tuple[list[Hit], str | None]:
@@ -108,10 +124,13 @@ def search_with_notice(text: str, project: str | None = None, all_projects: bool
         conn = db.connect(readonly=True)
         try:
             scope = None if all_projects else (project or _default_project(conn))
-            hits = _query(conn, match, scope, include_bulk, speaker, since)
-            if not hits and scope is not None and project is None:
-                hits = _query(conn, match, None, include_bulk, speaker, since)
-                notice = FALLBACK_NOTICE if hits else None
+            hits, notice = _scoped(conn, match, scope, project is None, include_bulk,
+                                   speaker, since)
+            any_match = to_match_any(text)
+            if not hits and any_match != match:
+                hits, _ = _scoped(conn, any_match, scope, project is None, include_bulk,
+                                  speaker, since)
+                notice = PARTIAL_NOTICE if hits else None
         finally:
             conn.close()
         hits.sort(key=lambda h: h.score, reverse=True)
