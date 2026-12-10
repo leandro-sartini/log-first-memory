@@ -1,0 +1,164 @@
+import io
+import json
+import os
+import stat
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.helpers import TempHome
+from tests.test_cli import run_cli
+from log_first_memory import cli, db, paths, refs, rules
+
+
+class LogTest(TempHome):
+    def inbox_file(self, agent, session):
+        return Path(self.home) / "inbox" / agent / f"{session}.jsonl"
+
+    def rows(self, sql="SELECT * FROM events ORDER BY id"):
+        conn = db.connect()
+        try:
+            return conn.execute(sql).fetchall()
+        finally:
+            conn.close()
+
+    def test_log_appends_a_line_and_ingests_it(self):
+        code, out, err = run_cli("log", "--session", "sess-1", "--role", "user",
+                                 "--agent", "robo", "--project", "shop", "Use tabs, not spaces.")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.strip(), "s:sess-1#1")
+        line = json.loads(self.inbox_file("robo", "sess-1").read_text())
+        self.assertEqual((line["session"], line["role"], line["text"], line["agent"],
+                          line["project"]), ("sess-1", "user", "Use tabs, not spaces.",
+                                             "robo", "shop"))
+        ev = self.rows()[0]
+        self.assertEqual((ev["speaker"], ev["kind"], ev["text"]),
+                         ("user", "user_text", "Use tabs, not spaces."))
+        s = self.rows("SELECT * FROM sessions")[0]
+        self.assertEqual((s["agent"], s["project"]), ("robo", "shop"))
+
+    def test_pointer_counts_up_and_reingest_adds_nothing(self):
+        for i in (1, 2, 3):
+            _, out, _ = run_cli("log", "--session", "sess-1", "--role", "agent", f"reply {i}")
+            self.assertEqual(out.strip(), f"s:sess-1#{i}")
+        code, out, _ = run_cli("ingest")
+        self.assertEqual(code, 0)
+        self.assertIn("ingested 0 events", out)
+        self.assertEqual(len(self.rows()), 3)
+
+    def test_role_tool_and_tool_name_and_ts(self):
+        code, out, _ = run_cli("log", "--session", "s", "--role", "tool", "--tool", "Shell",
+                               "--ts", "2026-03-04T05:06:07Z", "ls output")
+        self.assertEqual(code, 0)
+        ev = self.rows()[0]
+        self.assertEqual((ev["speaker"], ev["kind"], ev["tool"], ev["ts"]),
+                         ("tool", "tool_result", "Shell", "2026-03-04T05:06:07.000Z"))
+        self.assertEqual(self.rows("SELECT agent FROM sessions")[0][0], "unknown")
+
+    def test_text_from_stdin_when_no_argument(self):
+        with mock.patch("sys.stdin", io.StringIO("line one\nline two\n")):
+            code, out, _ = run_cli("log", "--session", "s", "--role", "agent")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.rows()[0]["text"], "line one\nline two")
+
+    def test_empty_text_and_bad_ts_are_errors(self):
+        with mock.patch("sys.stdin", io.StringIO("  \n")):
+            code, _, err = run_cli("log", "--session", "s", "--role", "agent")
+        self.assertEqual(code, 2)
+        self.assertIn("text", err)
+        code, _, err = run_cli("log", "--session", "s", "--role", "agent", "--ts", "yesterday", "x")
+        self.assertEqual(code, 2)
+        self.assertIn("ISO 8601", err)
+        self.assertEqual(self.rows(), [])
+
+    def test_path_parts_are_sanitised(self):
+        code, out, _ = run_cli("log", "--session", "../../etc/passwd", "--role", "agent",
+                               "--agent", "a/b c", "x")
+        self.assertEqual(code, 0)
+        inbox = Path(self.home) / "inbox"
+        files = [p for p in inbox.rglob("*") if p.is_file()]
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].parent.name, "a_b_c")
+        self.assertEqual(files[0].relative_to(inbox).parts[0], "a_b_c")
+        self.assertNotIn("/", files[0].name)
+        self.assertTrue(files[0].name.endswith(".jsonl"))
+        code, _, err = run_cli("log", "--session", " ", "--role", "agent", "z")
+        self.assertEqual(code, 2)
+        for evil in ("..", "."):
+            code, _, _ = run_cli("log", "--session", evil, "--role", "agent", "--agent", evil, "y")
+            self.assertEqual(code, 0)
+        for p in inbox.rglob("*"):
+            self.assertTrue(str(p.resolve()).startswith(str(inbox.resolve())))
+
+    def test_modes_are_private(self):
+        run_cli("log", "--session", "s", "--role", "agent", "--agent", "robo", "x")
+        inbox = Path(self.home) / "inbox"
+        for d in (inbox, inbox / "robo"):
+            self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(self.inbox_file("robo", "s").stat().st_mode), 0o600)
+
+    def test_appends_with_o_append(self):
+        flags = []
+        real = os.open
+
+        def spy(path, fl, *a, **k):
+            if str(path).endswith(".jsonl"):
+                flags.append(fl)
+            return real(path, fl, *a, **k)
+
+        with mock.patch("os.open", spy):
+            run_cli("log", "--session", "s", "--role", "agent", "x")
+        self.assertTrue(flags and all(f & os.O_APPEND for f in flags))
+
+    def test_logged_user_event_can_be_rule_evidence_but_tool_cannot(self):
+        run_cli("log", "--session", "sess-1", "--role", "user", "Always run the linter.")
+        run_cli("log", "--session", "sess-1", "--role", "tool", "--tool", "Shell", "output")
+        conn = db.connect()
+        self.addCleanup(conn.close)
+        self.assertEqual(rules.propose(conn, "s:sess-1#1", text="Run the linter.")[1],
+                         "candidate")
+        with self.assertRaises(rules.RuleError):
+            rules.propose(conn, "s:sess-1#2", text="x")
+
+    def test_refused_for_the_dreamer(self):
+        os.environ["LOG_FIRST_MEMORY_DREAMER"] = "1"
+        code, _, err = run_cli("log", "--session", "s", "--role", "user", "x")
+        self.assertEqual(code, 2)
+        self.assertIn("dreamer", err)
+        self.assertFalse((Path(self.home) / "inbox").exists())
+        self.assertNotIn("log", cli.DREAMER_COMMANDS)
+
+    def test_handler_refuses_the_dreamer_even_if_called_directly(self):
+        os.environ["LOG_FIRST_MEMORY_DREAMER"] = "1"
+        args = cli.build_parser().parse_args(
+            ["log", "--session", "s", "--role", "agent", "x"])
+        with self.assertRaises(ValueError):
+            cli._cmd_log(args)
+
+    def test_user_role_refused_inside_claude_code(self):
+        os.environ["CLAUDECODE"] = "1"
+        code, out, err = run_cli("log", "--session", "s", "--role", "user", "I approve")
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        self.assertIn("Claude Code", err)
+        self.assertFalse((Path(self.home) / "inbox").exists())
+
+    def test_other_roles_still_work_inside_claude_code(self):
+        os.environ["CLAUDECODE"] = "1"
+        code, _, _ = run_cli("log", "--session", "s", "--role", "agent", "x")
+        self.assertEqual(code, 0)
+
+    def test_user_role_allowed_when_claudecode_is_not_one(self):
+        os.environ["CLAUDECODE"] = "0"
+        code, _, _ = run_cli("log", "--session", "s", "--role", "user", "x")
+        self.assertEqual(code, 0)
+
+    def test_pointer_with_dots_and_underscores_resolves(self):
+        self.assertEqual(refs.parse_ref("s:a.b_c1#4"), ("a.b_c1", 4))
+        _, out, _ = run_cli("log", "--session", "a.b_c1", "--role", "agent", "x")
+        self.assertEqual(out.strip(), "s:a.b_c1#1")
+
+
+if __name__ == "__main__":
+    unittest.main()

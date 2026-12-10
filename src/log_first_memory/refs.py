@@ -1,7 +1,7 @@
 """Pointers of the form s:<first 8 chars of session id>#<seq>."""
 import re
 
-_REF = re.compile(r"^s:([0-9A-Za-z-]+)#(\d+)$")
+_REF = re.compile(r"^s:([0-9A-Za-z._-]+)#(\d+)$")
 
 
 def format_ref(session_id: str, seq: int) -> str:

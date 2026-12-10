@@ -6,8 +6,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import (cache, db, doctor, dream, dreamwrite, hooks, ingest, paths, query, rules,
-               search, stats)
+from . import (cache, db, doctor, dream, dreamwrite, hooks, ingest, logevent, paths, query,
+               rules, search, stats)
 
 NOT_INITIALISED = "log-first-memory is not initialised. Run: recall init"
 
@@ -64,6 +64,31 @@ def _cmd_ingest(args) -> str:
                 return f"ingested {adapter.ingest_file(conn, path)} events"
             return _summary(adapter.ingest_all(conn, root=path))
         return _summary(ingest.ingest_all_sources(conn, format=fmt))
+    finally:
+        conn.close()
+
+
+def _add_log(sub):
+    sub.add_argument("--session", required=True, help="session id (any string)")
+    sub.add_argument("--role", required=True, choices=["user", "agent", "tool"])
+    sub.add_argument("--tool", help="tool name, for tool rows")
+    sub.add_argument("--project")
+    sub.add_argument("--agent", default="unknown", help="name of the agent writing this")
+    sub.add_argument("--ts", metavar="ISO", help="ISO 8601 time (default: now)")
+    sub.add_argument("text", nargs="?", help="the text; read from standard input if absent")
+
+
+def _cmd_log(args) -> str:
+    if os.environ.get("LOG_FIRST_MEMORY_DREAMER") == "1":
+        raise ValueError("the dreamer may not run recall log")
+    if args.role == "user" and os.environ.get("CLAUDECODE") == "1":
+        raise ValueError("recall log --role user is refused inside Claude Code: its "
+                         "sessions are ingested from transcripts, not through recall log")
+    text = args.text if args.text is not None else sys.stdin.read().rstrip("\n")
+    conn = db.connect()
+    try:
+        return logevent.log_event(conn, args.session, args.role, text, args.agent,
+                                  args.tool, args.project, args.ts)
     finally:
         conn.close()
 
@@ -234,6 +259,7 @@ COMMANDS = {
     "hook": ("Claude Code hook entry point (reads JSON on stdin)", _add_hook, _cmd_hook),
     "init": ("create the database and ingest existing transcripts", None, _cmd_init),
     "doctor": ("check the installation", None, _cmd_doctor),
+    "log": ("append one event from any agent to the log", _add_log, _cmd_log),
     "ingest": ("ingest transcripts into the log", _add_ingest, _cmd_ingest),
 }
 
