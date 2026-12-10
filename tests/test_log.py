@@ -160,6 +160,16 @@ class LogTest(TempHome):
         code, _, _ = run_cli("log", "--session", "s", "--role", "user", "x")
         self.assertEqual(code, 0)
 
+    def test_a_partial_earlier_line_does_not_swallow_the_new_event(self):
+        run_cli("log", "--session", "s", "--role", "agent", "one")
+        path = self.inbox_file("unknown", "s")
+        with open(path, "ab") as f:
+            f.write(b'{"session": "s", "role": "agent", "te')  # a writer died mid-line
+        code, out, _ = run_cli("log", "--session", "s", "--role", "agent", "two")
+        self.assertEqual(code, 0)
+        self.assertTrue(out.strip().endswith("#2"))
+        self.assertEqual([r["text"] for r in self.rows()], ["one", "two"])
+
     def test_session_ids_that_share_a_prefix_get_distinct_pointers(self):
         _, p1, _ = run_cli("log", "--session", "session-1", "--role", "agent", "first one")
         _, p2, _ = run_cli("log", "--session", "session-2", "--role", "agent", "second one")

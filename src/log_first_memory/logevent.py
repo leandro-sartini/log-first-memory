@@ -22,9 +22,14 @@ def _private_dir(path: Path) -> None:
 
 
 def _append(path: Path, line: bytes) -> None:
-    """One O_APPEND write per event, so concurrent writers never interleave lines."""
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    """One O_APPEND write per event, so concurrent writers never interleave lines. A file
+    that does not end in a newline gets one first."""
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
     try:
+        size = os.fstat(fd).st_size
+        # An earlier writer that died mid-line must not swallow this event.
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            line = b"\n" + line
         view = memoryview(line)
         while view:
             view = view[os.write(fd, view):]

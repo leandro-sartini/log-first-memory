@@ -85,16 +85,42 @@ class EventsJsonlTest(TempHome):
         self.assertEqual(self.conn.execute("SELECT count(*) FROM events").fetchone()[0],
                          self.count)
 
-    def test_resume_after_append_keeps_line_numbers(self):
+    def test_resume_after_append_keeps_default_ids_stable(self):
         events_jsonl.ingest_file(self.conn, self.path)
         self.append({"session": "sess-two", "role": "user", "text": "Third line."})
         self.assertEqual(events_jsonl.ingest_file(self.conn, self.path), 1)
         two = self.events(S2)
         self.assertEqual([e["seq"] for e in two], [1, 2, 3])
-        # the new line's default id is based on its true line number
+        # the new line's default id is based on its byte offset
         with self.conn:
             self.conn.execute("DELETE FROM ingest_state")
         self.assertEqual(events_jsonl.ingest_file(self.conn, self.path), 0)
+
+    def test_default_id_is_a_hash_of_path_and_line_start_offset(self):
+        import hashlib
+        self.path.write_text('{"session":"o","role":"user","text":"a"}\n'
+                             '{"session":"o","role":"user","text":"b"}\n')
+        events_jsonl.ingest_file(self.conn, self.path)
+        first = len(b'{"session":"o","role":"user","text":"a"}\n')
+        got = [r[0] for r in self.conn.execute(
+            "SELECT uuid FROM events WHERE session_id=? ORDER BY seq", (sid("o"),))]
+        self.assertEqual(got, [hashlib.sha1(f"{self.path}:{o}".encode()).hexdigest()
+                               for o in (0, first)])
+
+    def test_deeply_nested_line_is_skipped_not_fatal(self):
+        self.append(raw=b"[" * 200000 + b"\n")
+        res = events_jsonl.ingest_all(self.conn, root=self.dir)
+        self.assertEqual((res["failed"], res["unclassified"]), (0, 1))
+
+    def test_files_in_the_inbox_are_not_archived(self):
+        inbox = Path(self.home) / "inbox" / "robo"
+        inbox.mkdir(parents=True)
+        (inbox / "s1.jsonl").write_text(
+            json.dumps({"session": "s1", "role": "user", "text": "hi"}) + "\n")
+        events_jsonl.ingest_all(self.conn, root=Path(self.home) / "inbox")
+        self.assertEqual(list(paths.archive_dir().rglob("*.jsonl.gz")), [])
+        events_jsonl.ingest_file(self.conn, self.path)
+        self.assertEqual(len(list(paths.archive_dir().rglob("*.jsonl.gz"))), 1)
 
     def test_malformed_partial_and_invalid_lines_are_skipped_and_counted(self):
         events_jsonl.ingest_file(self.conn, self.path)

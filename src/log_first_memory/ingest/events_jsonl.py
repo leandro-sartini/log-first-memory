@@ -65,7 +65,7 @@ def _parser(path: Path):
     path_text = str(path)
     default_project = path.parent.name
 
-    def parse(line: bytes, lineno: int):
+    def parse(line: bytes, offset: int):
         if not line.strip():
             return [], 0
         try:
@@ -87,7 +87,7 @@ def _parser(path: Path):
         if isinstance(rid, (str, int)) and not isinstance(rid, bool) and str(rid):
             uuid = f"{stored}/{_clean(str(rid))}"
         else:
-            uuid = hashlib.sha1(f"{path_text}:{lineno}".encode("utf-8", "replace")).hexdigest()
+            uuid = hashlib.sha1(f"{path_text}:{offset}".encode("utf-8", "replace")).hexdigest()
         return [{
             "session": stored, "name": session,
             "project": _text_field(row, "project") or default_project,

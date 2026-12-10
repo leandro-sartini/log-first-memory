@@ -1,8 +1,8 @@
 """Format-independent ingest: one write transaction per file, byte-offset resume,
 sequence numbers, bulk marking, session rows, search index rows and the archive copy.
 
-An adapter supplies a parse function: parse(line, lineno) -> (events, skipped) for one
-complete line of bytes. Each event is a dict with session, project, cwd, agent, ts,
+An adapter supplies a parse function: parse(line, offset) -> (events, skipped) for one
+complete line of bytes, where offset is the byte position of the line start in the file. Each event is a dict with session, project, cwd, agent, ts,
 uuid, block, kind, speaker, tool, text and sidechain. The adapter decides what an event
 is; this module decides how it is stored.
 """
@@ -46,24 +46,20 @@ def _archive(path: Path, project: str, session: str) -> bool:
         return False
 
 
+def _in_inbox(path: Path) -> bool:
+    """Files in the inbox are already a private copy owned by this tool; archiving them
+    would only duplicate them."""
+    try:
+        return paths.inbox_dir().resolve() in path.resolve().parents
+    except OSError:
+        return False
+
+
 def _archive_stale(path: Path, project: str, session: str) -> bool:
     try:
         return _archive_path(project, session).stat().st_mtime < path.stat().st_mtime
     except OSError:
         return True
-
-
-def _count_lines(f, upto: int) -> int:
-    """Number of newlines in the first `upto` bytes: the line number of the next line."""
-    n, left = 0, upto
-    f.seek(0)
-    while left > 0:
-        chunk = f.read(min(1 << 20, left))
-        if not chunk:
-            break
-        n += chunk.count(b"\n")
-        left -= len(chunk)
-    return n
 
 
 def ingest_file(conn, path, cfg: dict, parse, archive_key: tuple[str, str]) -> tuple[int, int]:
@@ -75,8 +71,8 @@ def ingest_file(conn, path, cfg: dict, parse, archive_key: tuple[str, str]) -> t
         with conn:
             done = _ingest_locked(conn, f, path, cfg, parse)
     project, session = archive_key
-    if cfg["archive_transcripts"] and (done is not None
-                                       or _archive_stale(path, project, session)):
+    if cfg["archive_transcripts"] and not _in_inbox(path) and (
+            done is not None or _archive_stale(path, project, session)):
         _archive(path, project, session)
     if done is None:  # nothing new since the last run
         return 0, 0
@@ -94,16 +90,14 @@ def _ingest_locked(conn, f, path: Path, cfg: dict, parse):
         offset = 0
     if state and offset == st.st_size:
         return None
-    lineno = _count_lines(f, offset)
     f.seek(offset)
     seqs: dict[str, int] = {}
     sessions: dict[str, dict] = {}
     for line in f:
         if not line.endswith(b"\n"):
             break  # partial last line: leave it for the next run
+        events, skip = parse(line, offset)
         offset += len(line)
-        events, skip = parse(line, lineno)
-        lineno += 1
         skipped += skip
         for ev in events:
             sid = ev["session"]

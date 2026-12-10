@@ -82,10 +82,10 @@ def _parser(project: str, session: str):
     """A parse function for one transcript file. It remembers the first cwd it sees."""
     state = {"cwd": None}
 
-    def parse(line: bytes, lineno: int):
+    def parse(line: bytes, offset: int):
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return [], 0
         if not isinstance(row, dict):
             return [], 0

@@ -115,6 +115,13 @@ class IngestTest(TempHome):
         self.assertEqual(claude_code.ingest_file(self.conn, path), 1)
         self.assertEqual(self.events("resumed")[-1]["text"], "Half written.")
 
+    def test_deeply_nested_line_is_skipped_not_fatal(self):
+        self.ingest_all()
+        path = self.corpus["resumed"]["path"]
+        with open(path, "ab") as f:
+            f.write(b"[" * 200000 + b"\n")
+        self.assertEqual(claude_code.ingest_file(self.conn, path), 0)
+
     def test_bulk_flag_and_fts(self):
         self.ingest_all()
         e = self.conn.execute(

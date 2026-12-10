@@ -51,7 +51,7 @@ One JSON object per line, UTF-8. A file may hold many sessions.
 | `role` | yes | `user`, `agent` or `tool`. |
 | `text` | yes | The content, a non-empty string. |
 | `ts` | no | ISO 8601 time. Default: the time of ingest. |
-| `id` | no | Stable unique id within the session. Default: a hash of file path and line number, so re-ingesting is safe. |
+| `id` | no | Stable unique id within the session. Default: a hash of the file path and the byte offset of the line, so re-ingesting is safe. |
 | `kind` | no | `user_text`, `assistant_text`, `tool_result`, `tool_use` or `thinking`. Default follows `role`: `user_text`, `assistant_text`, `tool_result`. |
 | `tool` | no | Tool name. |
 | `project` | no | Default: the name of the file's parent folder. |
