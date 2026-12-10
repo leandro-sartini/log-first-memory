@@ -1,11 +1,18 @@
 """The read-only tools: describe, read and sql."""
 import re
 import sqlite3
+import time
 
 from . import access, config, db, refs
 
 ERROR_PREFIX = "error: "
 _SQL_NOTICE_RESERVE = 80
+_SQL_EXTRA_ROWS = 1000  # rows counted past the cap before giving up
+_PROGRESS_STEPS = 1000
+
+
+class SqlTimeout(Exception):
+    pass
 _ALLOWED_ACTIONS = {
     sqlite3.SQLITE_SELECT,
     sqlite3.SQLITE_READ,
@@ -115,36 +122,60 @@ def _run(statement: str) -> str:
     conn = db.connect(readonly=True)
     try:
         conn.set_authorizer(_authorizer)
-        cur = conn.execute(stmt)
-        header = "\t".join(d[0] for d in cur.description or [])
-        out, size, emitted = [header], len(header), 0
-        budget = max_chars - _SQL_NOTICE_RESERVE
-        pending, cut = 0, False  # rows read but not shown; whether output was cut
-        for row in cur:
-            line = "\t".join(_cell(v) for v in row)
-            if emitted >= max_rows or size + 1 + len(line) > budget:
-                cut = True
-                if emitted == 0 and emitted < max_rows:  # one oversized row: show its start
-                    out.append(line[:max(budget - size - 1, 0)] + "…")
-                    emitted += 1
-                else:
-                    pending = 1
-                pending += sum(1 for _ in cur)
-                break
-            out.append(line)
-            size += 1 + len(line)
-            emitted += 1
-        if cut:
-            out.append(f"… truncated ({pending} more rows)")
-        return "\n".join(out)
+        deadline = time.monotonic() + cfg["sql_timeout_seconds"]
+        timed_out = []
+
+        def _expired():
+            if time.monotonic() > deadline:
+                timed_out.append(True)
+                return 1  # abort the statement
+            return 0
+
+        conn.set_progress_handler(_expired, _PROGRESS_STEPS)
+        try:
+            return _fetch(conn, stmt, max_rows, max_chars)
+        except sqlite3.OperationalError:
+            if timed_out:
+                raise SqlTimeout(f"query exceeded the time limit of "
+                                 f"{cfg['sql_timeout_seconds']} seconds") from None
+            raise
     finally:
         conn.close()
+
+
+def _fetch(conn, stmt: str, max_rows: int, max_chars: int) -> str:
+    cur = conn.execute(stmt)
+    header = "\t".join(d[0] for d in cur.description or [])
+    out, size, emitted = [header], len(header), 0
+    budget = max_chars - _SQL_NOTICE_RESERVE
+    pending, cut, more = 0, False, False  # rows read but not shown; whether output was cut
+    for row in cur:
+        line = "\t".join(_cell(v) for v in row)
+        if emitted >= max_rows or size + 1 + len(line) > budget:
+            cut = True
+            if emitted == 0 and emitted < max_rows:  # one oversized row: show its start
+                out.append(line[:max(budget - size - 1, 0)] + "…")
+                emitted += 1
+            else:
+                pending = 1
+            for _ in cur:
+                if pending >= _SQL_EXTRA_ROWS:
+                    more = True
+                    break
+                pending += 1
+            break
+        out.append(line)
+        size += 1 + len(line)
+        emitted += 1
+    if cut:
+        out.append(f"… truncated ({pending}{'+' if more else ''} more rows)")
+    return "\n".join(out)
 
 
 def run_sql(statement: str) -> str:
     try:
         result = _run(statement)
-    except (sqlite3.Error, ValueError) as e:
+    except (sqlite3.Error, ValueError, SqlTimeout) as e:
         if isinstance(e, sqlite3.OperationalError) and "unable to open" in str(e):
             raise
         result = f"{ERROR_PREFIX}{e}"

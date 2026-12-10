@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+import time
 from pathlib import Path
 
 from tests.helpers import TempHome
@@ -115,3 +116,52 @@ class QueryTest(TempHome):
         for line in out.splitlines():
             if line.strip().startswith("sample:"):
                 self.assertNotIn("zephyrquartz-bulk-marker" * 2, line)
+
+
+class SqlBoundsTest(TempHome):
+    def setUp(self):
+        super().setUp()
+        generate.write_corpus(Path(self.claude_dir))
+        conn = db.connect()
+        claude_code.ingest_all(conn)
+        conn.close()
+
+    CTE = "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r) "
+
+    def set_timeout(self, seconds):
+        with open(os.path.join(self.home, "config.json"), "w") as f:
+            json.dump({"sql_timeout_seconds": seconds}, f)
+
+    def test_infinite_cte_returns(self):
+        self.set_timeout(0.5)
+        t = time.monotonic()
+        out = query.run_sql(self.CTE + "SELECT * FROM r")
+        self.assertLess(time.monotonic() - t, 3)
+        self.assertEqual(len(out.splitlines()[-1].splitlines()), 1)
+        self.assertEqual(out.splitlines()[-1], "… truncated (1000+ more rows)")
+
+    def test_slow_before_first_row_times_out(self):
+        self.set_timeout(0.5)
+        t = time.monotonic()
+        out = query.run_sql(f"SELECT count(*) FROM ({self.CTE}SELECT n FROM r)")
+        self.assertLess(time.monotonic() - t, 3)
+        self.assertTrue(out.startswith(query.ERROR_PREFIX), out)
+        self.assertIn("time limit", out)
+        self.assertEqual(len(out.splitlines()), 1)
+
+    def test_cross_join_times_out_or_truncates(self):
+        self.set_timeout(0.5)
+        t = time.monotonic()
+        out = query.run_sql("SELECT count(*) FROM events a, events b, events c, "
+                            "events d, events e, events f")
+        self.assertLess(time.monotonic() - t, 3)
+        self.assertIn("time limit", out)
+
+    def test_extra_row_count_is_bounded(self):
+        self.set_timeout(5)
+        out = query.run_sql(self.CTE + "SELECT n FROM r LIMIT 1300")
+        self.assertEqual(out.splitlines()[-1], "… truncated (1000+ more rows)")
+        out = query.run_sql(self.CTE + "SELECT n FROM r LIMIT 1200")
+        self.assertEqual(out.splitlines()[-1], "… truncated (1000 more rows)")
+        out = query.run_sql(self.CTE + "SELECT n FROM r LIMIT 250")
+        self.assertEqual(out.splitlines()[-1], "… truncated (50 more rows)")

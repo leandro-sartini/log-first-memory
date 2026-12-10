@@ -16,6 +16,7 @@ DEFAULTS = {
     "line_max_chars": 200,
     "sql_max_rows": 200,
     "sql_max_chars": 20000,
+    "sql_timeout_seconds": 5,
     "read_max_events": 60,
     "dream_min_sessions": 3,
     "dream_min_hours": 24,
