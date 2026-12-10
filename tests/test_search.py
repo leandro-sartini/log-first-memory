@@ -1,6 +1,8 @@
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 from tests.helpers import TempHome
 from fixtures import generate
@@ -120,6 +122,33 @@ class SearchTest(TempHome):
         for text in ["don't x", "s:4f2a y", "foo-bar baz", '"unbalanced z', "AND OR", "NEAR( x",
                      "* *", 'a ""', "a\x00b c", "a\x07b\x1f d"]:
             self.assertIsInstance(search.search(text), list, text)
+
+    def add_user_statement(self, sid, ts, text):
+        row = generate.row("user", text, uuid=f"{sid[:4]}-1", sessionId=sid, timestamp=ts,
+                           cwd=generate.SHOP_CWD)
+        d = Path(self.claude_dir) / "projects" / "extra"
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"{sid}.jsonl"
+        path.write_text(json.dumps(row) + "\n")
+        conn = db.connect()
+        claude_code.ingest_file(conn, path)
+        conn.close()
+
+    def test_recency_relative_to_newest_match(self):
+        # Near-equal matches: the older one is a touch shorter, so bm25 slightly favours it.
+        # Measured from now (a year on) recency cannot separate them; measured from the
+        # newest match it can.
+        text = "quokka deploy target is fixed"
+        old = "aaaa0010-0000-4000-8000-000000000010"
+        new = "bbbb0011-0000-4000-8000-000000000011"
+        self.add_user_statement(old, "2026-01-05T10:00:00.000Z", text)
+        self.add_user_statement(new, "2026-01-15T10:00:00.000Z", text + " now")
+        later = datetime(2027, 1, 20, tzinfo=timezone.utc)
+        with mock.patch.object(search, "datetime") as fake:
+            fake.now.return_value = later
+            fake.strptime = datetime.strptime
+            hits = search.search("quokka deploy target", all_projects=True)
+        self.assertEqual([h.session_id for h in hits], [new, old])
 
     def test_summary_prints_once_under_first_hit(self):
         sid = self.corpus["basic"]["session_id"]

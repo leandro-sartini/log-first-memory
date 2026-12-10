@@ -46,12 +46,11 @@ def score(bm25: float, age_days: float, speaker: str) -> float:
     return (-bm25) * recency * _SPEAKER_WEIGHT.get(speaker, 1.0)
 
 
-def _age_days(ts: str) -> float:
+def _parse_ts(ts: str) -> datetime | None:
     try:
-        then = datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+        return datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
-        return 0.0
-    return (datetime.now(timezone.utc) - then).total_seconds() / 86400
+        return None
 
 
 def _default_project(conn) -> str:
@@ -91,6 +90,7 @@ def _run_query(conn, match, project, include_bulk, speaker, since) -> list[Hit]:
         args.append(since)
     sql += f" ORDER BY rank LIMIT {_CANDIDATES}"
     hits = []
+    ranks = []
     for r in conn.execute(sql, args):
         sup = None
         if r["sup"]:
@@ -101,8 +101,14 @@ def _run_query(conn, match, project, include_bulk, speaker, since) -> list[Hit]:
         if len(snippet) > _SNIPPET_MAX:
             snippet = snippet[:_SNIPPET_MAX - 1] + "…"
         hits.append(Hit(r["session_id"], r["seq"], r["ts"], r["speaker"], r["kind"],
-                        r["project"] or "", snippet, sup,
-                        score(r["rank"], _age_days(r["ts"]), r["speaker"])))
+                        r["project"] or "", snippet, sup, 0.0))
+        ranks.append(r["rank"])
+    # Recency is measured from the newest candidate, so old-but-close matches still order.
+    stamps = [_parse_ts(h.ts) for h in hits]
+    newest = max((t for t in stamps if t), default=None)
+    for h, then, rank in zip(hits, stamps, ranks):
+        age = (newest - then).total_seconds() / 86400 if newest and then else 0.0
+        h.score = score(rank, age, h.speaker)
     return hits
 
 
