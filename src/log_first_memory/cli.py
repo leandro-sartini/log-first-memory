@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import sys
+from pathlib import Path
 
 from . import (cache, db, doctor, dream, dreamwrite, hooks, ingest, paths, query, rules,
                search, stats)
@@ -37,19 +38,32 @@ def _cmd_sql(args) -> str:
 
 
 def _add_ingest(sub):
-    sub.add_argument("--path", help="ingest one transcript file instead of all")
+    sub.add_argument("--path", help="ingest this file or folder instead of the "
+                                    "configured sources")
+    sub.add_argument("--format", help="adapter to use: "
+                                      + ", ".join(sorted(ingest.ADAPTERS))
+                                      + " (default with --path: claude-code)")
+
+
+def _summary(r) -> str:
+    failed = f", {r['failed']} files failed and will be retried" if r["failed"] else ""
+    return (f"ingested {r['events']} events from {r['files']} files "
+            f"({r['unclassified']} unclassified rows{failed})")
 
 
 def _cmd_ingest(args) -> str:
-    adapter = ingest.get("claude-code")
+    fmt = args.format or ("claude-code" if args.path else None)
+    adapter = ingest.get(fmt) if fmt else None
     conn = db.connect()
     try:
         if args.path:
-            return f"ingested {adapter.ingest_file(conn, args.path)} events"
-        r = adapter.ingest_all(conn)
-        failed = f", {r['failed']} files failed and will be retried" if r["failed"] else ""
-        return (f"ingested {r['events']} events from {r['files']} files "
-                f"({r['unclassified']} unclassified rows{failed})")
+            path = Path(args.path).expanduser()
+            if not path.exists():
+                raise ValueError(f"no such path: {args.path}")
+            if path.is_file():
+                return f"ingested {adapter.ingest_file(conn, path)} events"
+            return _summary(adapter.ingest_all(conn, root=path))
+        return _summary(ingest.ingest_all_sources(conn, format=fmt))
     finally:
         conn.close()
 

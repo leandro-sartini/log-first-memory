@@ -23,12 +23,20 @@ def config_path() -> Path:
     return home() / "config.json"
 
 
+def inbox_dir() -> Path:
+    return home() / "inbox"
+
+
 def archive_dir() -> Path:
     return home() / "archive"
 
 
 def dreamer_cwd() -> Path:
     return home() / "dreamer"
+
+
+def transcripts_override() -> bool:
+    return bool(os.environ.get("LOG_FIRST_MEMORY_TRANSCRIPTS"))
 
 
 def transcripts_root() -> Path:

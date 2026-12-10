@@ -27,7 +27,7 @@ def session_start(payload: dict) -> str:
     conn = db.connect()
     try:
         try:
-            ingest.get("claude-code").ingest_all(conn, only_changed=True)
+            ingest.ingest_all_sources(conn, only_changed=True)
         except Exception:
             pass  # a failed catch-up must not hide the pinned block
         try:

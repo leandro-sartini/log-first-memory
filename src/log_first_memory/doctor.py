@@ -20,12 +20,15 @@ def init() -> int:
         print(FTS5_MISSING, file=sys.stderr)
         return 1
     conn = db.connect()
+    inbox = paths.inbox_dir()
+    inbox.mkdir(exist_ok=True)
+    os.chmod(inbox, 0o700)
     try:
         now = datetime.now(timezone.utc).strftime(cache._TS_FORMAT)
         for key in ("installed_at", "dreamed_through"):
             if db.get_meta(conn, key) is None:
                 db.set_meta(conn, key, now)
-        result = ingest.get("claude-code").ingest_all(
+        result = ingest.ingest_all_sources(
             conn, progress=lambda n: print(f"progress: {n} files ingested", flush=True))
         cache.write_hot(conn)
         sessions = conn.execute("SELECT count(*) FROM sessions").fetchone()[0]

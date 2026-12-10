@@ -190,3 +190,37 @@ def write_corpus(root):
                 f.write(json.dumps(r) + "\n")
         out[name] = {"session_id": sid, "project": project, "path": path}
     return out
+
+
+def write_events_file(path):
+    """A neutral events-jsonl file with two sessions and every optional field in use.
+
+    Session `sess-one` (agent `helper-bot`) has six lines: a user line with explicit id,
+    ts, project and cwd, an agent reply, a tool_use, a tool result, a thinking line and a
+    sidechain agent line. Session `sess-two` (no agent given) has two lines that use
+    every default. Returns the line count.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    one = {"session": "sess-one", "agent": "helper-bot", "project": "shop-api",
+           "cwd": SHOP_CWD}
+    lines = [
+        {**one, "id": "e1", "ts": "2026-02-01T09:00:00Z", "role": "user",
+         "text": "Which cache backend did we pick for the catalog?"},
+        {**one, "id": "e2", "ts": "2026-02-01T09:00:05Z", "role": "agent",
+         "text": "We picked marmalade-cache for the catalog."},
+        {**one, "id": "e3", "ts": "2026-02-01T09:00:06Z", "role": "agent",
+         "kind": "tool_use", "tool": "Shell", "text": "{\"command\": \"ls\"}"},
+        {**one, "id": "e4", "ts": "2026-02-01T09:00:07Z", "role": "tool", "tool": "Shell",
+         "text": "README.md"},
+        {**one, "id": "e5", "ts": "2026-02-01T09:00:08Z", "role": "agent",
+         "kind": "thinking", "text": "The user wants the backend name."},
+        {**one, "id": "e6", "ts": "2026-02-01T09:00:09Z", "role": "agent",
+         "sidechain": True, "text": "A helper agent confirms the choice."},
+        {"session": "sess-two", "role": "user", "text": "Plain line with only defaults."},
+        {"session": "sess-two", "role": "agent", "text": "Plain reply with only defaults."},
+    ]
+    with open(path, "w", encoding="utf-8") as f:
+        for r in lines:
+            f.write(json.dumps(r) + "\n")
+    return len(lines)
