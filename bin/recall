@@ -1,9 +1,32 @@
 #!/usr/bin/env python3
+# This file must parse on old Pythons, so the version check can run: no annotations
+# with |, no walrus, nothing newer than Python 3.6 syntax.
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "src"))
 
-from log_first_memory.cli import main  # noqa: E402
+def version_guard(argv, version_info):
+    """None when the Python is new enough, else (exit code, stdout text, stderr text)."""
+    if tuple(version_info[:2]) >= (3, 10):
+        return None
+    line = ("log-first-memory needs Python 3.10 or newer (found {}.{}); "
+            "memory is disabled.".format(version_info[0], version_info[1]))
+    if argv[:1] == ["hook"]:
+        return (0, line + "\n", "") if argv[:2] == ["hook", "session-start"] else (0, "", "")
+    return (1, "", line + "\n")
 
-sys.exit(main())
+
+def run():
+    verdict = version_guard(sys.argv[1:], sys.version_info)
+    if verdict is not None:
+        code, out, err = verdict
+        sys.stdout.write(out)
+        sys.stderr.write(err)
+        return code
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "src"))
+    from log_first_memory.cli import main
+    return main()
+
+
+if __name__ == "__main__":
+    sys.exit(run())

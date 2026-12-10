@@ -1,4 +1,6 @@
 import contextlib
+import importlib.machinery
+import importlib.util
 import io
 import os
 import subprocess
@@ -78,6 +80,25 @@ class CliTest(TempHome):
         self.assertIn("files", out)
         code, out, _ = run_cli("describe")
         self.assertEqual(code, 0)
+
+    def load_shim(self):
+        loader = importlib.machinery.SourceFileLoader("recall_shim", str(REPO / "bin" / "recall"))
+        spec = importlib.util.spec_from_loader("recall_shim", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        return module
+
+    def test_python_version_guard(self):
+        guard = self.load_shim().version_guard
+        line = ("log-first-memory needs Python 3.10 or newer (found 3.9); "
+                "memory is disabled.\n")
+        self.assertEqual(guard(["hook", "session-start"], (3, 9, 1)), (0, line, ""))
+        self.assertEqual(guard(["hook", "session-end"], (3, 9, 1)), (0, "", ""))
+        self.assertEqual(guard(["search", "x"], (3, 9, 1)), (1, "", line))
+        self.assertEqual(guard([], (3, 6, 0)), (1, "", line.replace("3.9", "3.6")))
+        for argv in (["hook", "session-start"], ["search", "x"], []):
+            self.assertIsNone(guard(argv, (3, 10, 0)))
+            self.assertIsNone(guard(argv, (3, 14, 2)))
 
     def test_bin_shim(self):
         self.ingest()
