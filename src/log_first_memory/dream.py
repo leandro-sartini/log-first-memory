@@ -102,8 +102,8 @@ def _run_dreamer(conn, prompt: str) -> tuple[bool, str]:
     env = {**os.environ, "LOG_FIRST_MEMORY_DREAMER": "1",
            "PATH": str(BIN_DIR) + os.pathsep + os.environ.get("PATH", "")}
     try:
-        done = subprocess.run(cfg["dreamer_cmd"] + [prompt], cwd=cwd, env=env,
-                              timeout=TIMEOUT_SECONDS, capture_output=True)
+        done = subprocess.run(cfg["dreamer_cmd"], input=prompt.encode("utf-8"), cwd=cwd,
+                              env=env, timeout=TIMEOUT_SECONDS, capture_output=True)
     except FileNotFoundError:
         return False, "dreamer command not found"
     except subprocess.TimeoutExpired:

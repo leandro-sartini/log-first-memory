@@ -191,6 +191,17 @@ class DreamTest(TempHome):
         self.assertEqual(dream.run(now=NOW), 0)
         self.assertEqual(Path(out).read_text(encoding="utf-8"), "1")
 
+    def test_prompt_goes_on_stdin_not_argv(self):
+        self.add_sessions(3)
+        self.configure()
+        out = os.path.join(self._tmp, "input.json")
+        self.setenv("FAKE_DREAMER_INPUT_OUT", out)
+        pending = dream.pending_sessions(self.conn, 20)
+        self.assertEqual(dream.run(now=NOW), 0)
+        got = json.loads(Path(out).read_text(encoding="utf-8"))
+        self.assertEqual(got["argv"], [])
+        self.assertEqual(got["stdin"], dream.build_prompt(self.conn, pending, NOW))
+
     def test_evict_runs_even_if_dreamer_fails(self):
         self.add_sessions(3)
         self.configure(evict_active_days=1)

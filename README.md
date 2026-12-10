@@ -117,7 +117,7 @@ Settings go in `config.json` in the data directory. Any key you leave out keeps 
 | `dream_max_sessions` | 20 | Sessions handled per run. |
 | `dreamer_enabled` | true | Set to false to disable the dreamer. |
 | `archive_transcripts` | true | Keep a compressed copy of each transcript. |
-| `dreamer_cmd` | `["claude","-p","--model","haiku","--no-session-persistence","--allowedTools","Bash(recall *)"]` | Command that runs the dreamer. The default uses Haiku. |
+| `dreamer_cmd` | `["claude","-p","--model","haiku","--no-session-persistence","--allowedTools","Bash(recall *)"]` | Command that runs the dreamer. The default uses Haiku. A custom command receives the prompt on standard input. |
 
 ## Credit
 

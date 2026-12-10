@@ -1,8 +1,9 @@
-"""Stand-in for the headless dreamer. Ignores its prompt argument.
+"""Stand-in for the headless dreamer. Reads its prompt from stdin.
 
 FAKE_DREAMER_SCRIPT: JSON file holding a list of argument lists; each runs as
 `recall <args>`. FAKE_DREAMER_ENV_OUT: file that receives the guard variable.
 FAKE_DREAMER_EXIT: exit code (default 0).
+FAKE_DREAMER_INPUT_OUT: file that receives {"argv": [...], "stdin": "..."} as JSON.
 """
 import json
 import os
@@ -12,6 +13,11 @@ import sys
 
 
 def main() -> int:
+    prompt = sys.stdin.read()
+    record = os.environ.get("FAKE_DREAMER_INPUT_OUT")
+    if record:
+        with open(record, "w", encoding="utf-8") as f:
+            json.dump({"argv": sys.argv[1:], "stdin": prompt}, f)
     out = os.environ.get("FAKE_DREAMER_ENV_OUT")
     if out:
         with open(out, "w", encoding="utf-8") as f:
