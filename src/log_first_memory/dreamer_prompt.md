@@ -47,8 +47,9 @@ The five jobs, in this order
    Give at least one reference inside the candidate's range, and at least one of your
    references must be a conversation message, not tool output. Skip a candidate if it
    holds no durable fact.
-   recall dream-write fact "<text>" --ref <ref> --scope <scope>
-   Use --scope global, or the project name when the fact only applies to one project.
+   recall dream-write fact "<text>" --ref <ref> --scope=<scope>
+   Use --scope=global, or --scope=<project name> when the fact only applies to one project.
+   Always write the equals sign: project names can start with a dash.
    Repeat --ref for more references.
 
 3. Supersessions. When a newer USER message contradicts what older turns established,
@@ -60,7 +61,7 @@ The five jobs, in this order
    text. If an existing rule above already covers the correction, attach to it:
    recall dream-write propose-rule <ref> --matches <rule-id>
    Otherwise write a new proposal, one imperative sentence:
-   recall dream-write propose-rule <ref> --text "<text>" --scope <scope>
+   recall dream-write propose-rule <ref> --text "<text>" --scope=<scope>
    Add --standing only when the user said the instruction holds for all future work.
    Never propose a rule from a single correction. Rules wait for the owner's approval.
 
