@@ -17,4 +17,4 @@ recall = "log_first_memory.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-log_first_memory = ["dreamer_prompt.md"]
+log_first_memory = ["dreamer_prompt.md", "agent_instructions.md"]

@@ -9,6 +9,7 @@ from pathlib import Path
 from . import (cache, db, doctor, dream, dreamwrite, hooks, ingest, logevent, paths, query,
                rules, search, stats)
 
+INSTRUCTIONS = Path(__file__).with_name("agent_instructions.md")
 NOT_INITIALISED = "log-first-memory is not initialised. Run: recall init"
 
 
@@ -91,6 +92,18 @@ def _cmd_log(args) -> str:
                                   args.tool, args.project, args.ts)
     finally:
         conn.close()
+
+
+def _add_instructions(sub):
+    sub.add_argument("--agent", help="name of the agent the block is for")
+
+
+def _cmd_instructions(args) -> str:
+    text = INSTRUCTIONS.read_text(encoding="utf-8").rstrip("\n")
+    if args.agent:
+        name = " ".join(args.agent.split())[:80]
+        text = f"(For the agent named {name}.)\n\n" + text
+    return text
 
 
 def _add_search(sub):
@@ -260,6 +273,8 @@ COMMANDS = {
     "init": ("create the database and ingest existing transcripts", None, _cmd_init),
     "doctor": ("check the installation", None, _cmd_doctor),
     "log": ("append one event from any agent to the log", _add_log, _cmd_log),
+    "instructions": ("print a block to paste into any agent's instruction file",
+                     _add_instructions, _cmd_instructions),
     "ingest": ("ingest transcripts into the log", _add_ingest, _cmd_ingest),
 }
 
