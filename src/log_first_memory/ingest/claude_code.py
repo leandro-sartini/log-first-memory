@@ -1,4 +1,5 @@
 """Turns Claude Code transcript rows into events."""
+
 import json
 from pathlib import Path
 
@@ -8,21 +9,38 @@ from . import common
 NAME = "claude-code"
 
 CONVERSATION = ("user", "assistant", "system")
-SKIPPED = ("api-request", "api-request-blob", "file-history-snapshot", "mode",
-           "queue-operation")
+SKIPPED = (
+    "api-request",
+    "api-request-blob",
+    "file-history-snapshot",
+    "mode",
+    "queue-operation",
+)
 # User-type rows whose text is harness output, not something the human typed.
-_NOT_TYPED = ("<bash-stdout>", "<bash-stderr>", "<bash-input>", "<local-command-stdout>",
-              "<local-command-stderr>", "<command-name>", "<command-message>",
-              "<system-reminder>", "<task-notification>")
+_NOT_TYPED = (
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<bash-input>",
+    "<local-command-stdout>",
+    "<local-command-stderr>",
+    "<command-name>",
+    "<command-message>",
+    "<system-reminder>",
+    "<task-notification>",
+)
 
 
 def _flatten(content) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "\n".join(b.get("text", "") for b in content
-                         if isinstance(b, dict) and b.get("type") == "text"
-                         and isinstance(b.get("text"), str))
+        return "\n".join(
+            b.get("text", "")
+            for b in content
+            if isinstance(b, dict)
+            and b.get("type") == "text"
+            and isinstance(b.get("text"), str)
+        )
     return ""
 
 
@@ -35,8 +53,15 @@ def classify(row: dict) -> list[dict]:
 
     def add(block, kind, speaker, text, tool=None):
         if text:
-            out.append({"kind": kind, "speaker": speaker, "tool": tool,
-                        "text": text, "block": block})
+            out.append(
+                {
+                    "kind": kind,
+                    "speaker": speaker,
+                    "tool": tool,
+                    "text": text,
+                    "block": block,
+                }
+            )
 
     if typ == "system":
         content = row.get("content")
@@ -64,7 +89,9 @@ def classify(row: dict) -> list[dict]:
         if typ == "user":
             if bt == "text":
                 text = b.get("text") or ""
-                speaker = "tool" if text.lstrip().startswith(_NOT_TYPED) else typed_speaker
+                speaker = (
+                    "tool" if text.lstrip().startswith(_NOT_TYPED) else typed_speaker
+                )
                 add(i, "user_text", speaker, text)
             elif bt == "tool_result":
                 add(i, "tool_result", "tool", _flatten(b.get("content")))
@@ -74,7 +101,13 @@ def classify(row: dict) -> list[dict]:
             elif bt == "thinking":
                 add(i, "thinking", "agent", b.get("thinking") or "")
             elif bt == "tool_use":
-                add(i, "tool_use", "agent", json.dumps(b.get("input")), tool=b.get("name"))
+                add(
+                    i,
+                    "tool_use",
+                    "agent",
+                    json.dumps(b.get("input")),
+                    tool=b.get("name"),
+                )
     return out
 
 
@@ -92,9 +125,19 @@ def _parser(project: str, session: str):
         if row.get("type") not in CONVERSATION + SKIPPED:
             return [], 1
         state["cwd"] = state["cwd"] or row.get("cwd")
-        return [{"session": session, "project": project, "cwd": state["cwd"],
-                 "agent": NAME, "ts": row.get("timestamp"), "uuid": row.get("uuid"),
-                 "sidechain": row.get("isSidechain"), **ev} for ev in classify(row)], 0
+        return [
+            {
+                "session": session,
+                "project": project,
+                "cwd": state["cwd"],
+                "agent": NAME,
+                "ts": row.get("timestamp"),
+                "uuid": row.get("uuid"),
+                "sidechain": row.get("isSidechain"),
+                **ev,
+            }
+            for ev in classify(row)
+        ], 0
 
     return parse
 
@@ -107,8 +150,15 @@ def _ingest(conn, path: Path, cfg: dict) -> tuple[int, int]:
     if project == paths.project_slug(str(paths.dreamer_cwd())):
         return 0, -1
     session = path.stem
-    return common.ingest_file(conn, path, cfg, _parser(project, session),
-                              (project, session))
+    # A project folder can be a symlink to another one. The archive copy goes under the
+    # real folder, so one transcript never gets one copy per alias.
+    return common.ingest_file(
+        conn,
+        path,
+        cfg,
+        _parser(project, session),
+        (path.parent.resolve().name, session),
+    )
 
 
 def ingest_file(conn, path: Path) -> int:
@@ -116,10 +166,27 @@ def ingest_file(conn, path: Path) -> int:
     return _ingest(conn, Path(path), config.load())[0]
 
 
-def ingest_all(conn, only_changed: bool = False, root: Path | None = None,
-               progress=None) -> dict:
+def _transcripts(root: Path) -> list[Path]:
+    """Every transcript under root once, even when project folders are symlinks to each
+    other. The path through the real folder wins over the path through a symlink."""
+    unique: dict[Path, Path] = {}
+    for path in sorted(
+        root.glob("*/*.jsonl"), key=lambda p: (p.parent.is_symlink(), p)
+    ):
+        unique.setdefault(path.resolve(), path)
+    return sorted(unique.values())
+
+
+def ingest_all(
+    conn, only_changed: bool = False, root: Path | None = None, progress=None
+) -> dict:
     """Ingest every transcript under root (default: the Claude Code projects folder)."""
     cfg = config.load()
     root = Path(root) if root else paths.transcripts_root()
-    return common.run_all(conn, sorted(root.glob("*/*.jsonl")),
-                          lambda p: _ingest(conn, p, cfg), progress, only_changed)
+    return common.run_all(
+        conn,
+        _transcripts(root),
+        lambda p: _ingest(conn, p, cfg),
+        progress,
+        only_changed,
+    )
